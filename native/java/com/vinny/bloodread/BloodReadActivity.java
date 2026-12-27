@@ -129,6 +129,7 @@ public class BloodReadActivity extends Activity {
             }
             return out.toString();
         } catch (Exception e) {
+            android.util.Log.e("BloodRead", "listTreeEntries failed", e);
             return null;
         } finally {
             if (cursor != null) {
@@ -274,6 +275,7 @@ public class BloodReadActivity extends Activity {
             bmp.recycle();
             return bb.array();
         } catch (Exception e) {
+            android.util.Log.e("BloodRead", "renderBookPage failed for page " + pageIndex, e);
             return null;
         }
     }

@@ -92,6 +92,7 @@ static int32_t g_book_page = 0;
 static int32_t g_book_total_pages = 0;
 static int32_t g_page_tex_w = 0;
 static int32_t g_page_tex_h = 0;
+static uint32_t g_page_image_id = 0u;
 static bool g_page_uploaded = false;
 static int32_t g_pending_page = -1;
 
@@ -421,10 +422,11 @@ static void open_selected_book(const FolderEntry *e) {
 }
 
 static void close_active_book(uint64_t handle) {
-    if (g_page_uploaded) {
-        blood_ui_image_release(handle, PAGE_IMAGE_ID);
-        g_page_uploaded = false;
+    if (g_page_image_id != 0u) {
+        blood_ui_image_release(handle, (uint64_t)g_page_image_id);
+        g_page_image_id = 0u;
     }
+    g_page_uploaded = false;
     g_in_reader = false;
     g_reader_overlay = false;
     g_pending_page = -1;
@@ -457,25 +459,28 @@ static void upload_pending_page(uint64_t handle) {
         jbytes = NULL;
     }
 
-    if (jbytes != NULL) {
+    if (jbytes == NULL) {
+        __android_log_print(ANDROID_LOG_WARN, TAG, "renderBookPage returned NULL for page %d", target);
+    } else {
         jint pw = (*env)->CallIntMethod(env, g_activity, g_last_w_mid);
         jint ph = (*env)->CallIntMethod(env, g_activity, g_last_h_mid);
         jsize len = (*env)->GetArrayLength(env, jbytes);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "renderBookPage p=%d w=%d h=%d len=%d", target, pw, ph, len);
         if (pw > 0 && ph > 0 && len == (jsize)(pw * ph * 4)) {
             jbyte *ptr = (*env)->GetByteArrayElements(env, jbytes, NULL);
             if (ptr != NULL) {
                 uint64_t ok = blood_ui_image(
-                    handle, PAGE_IMAGE_ID,
+                    handle, (uint64_t)g_page_image_id,
                     (const uint8_t *)ptr, (uint64_t)len,
                     (uint64_t)pw, (uint64_t)ph);
                 (*env)->ReleaseByteArrayElements(env, jbytes, ptr, JNI_ABORT);
-                if (ok) {
+                __android_log_print(ANDROID_LOG_INFO, TAG, "blood_ui_image id=%llu", (unsigned long long)ok);
+                if (ok > 0u) {
+                    g_page_image_id = (uint32_t)ok;
                     g_page_tex_w = pw;
                     g_page_tex_h = ph;
                     g_page_uploaded = true;
                     g_book_page = target;
-                    __android_log_print(ANDROID_LOG_INFO, TAG,
-                        "uploaded page %d/%d (%dx%d)", target + 1, g_book_total_pages, pw, ph);
                 }
             }
         }
@@ -526,7 +531,7 @@ static void render_reader_frame(uint64_t handle) {
         images[mn].clip = (blood_f32x4){ 0.0f, 0.0f, w, h };
         images[mn].uv = (blood_f32x4){ 0.0f, 0.0f, 1.0f, 1.0f };
         images[mn].tint = (blood_f16x4){ (_Float16)1.0f, (_Float16)1.0f, (_Float16)1.0f, (_Float16)1.0f };
-        images[mn].image = PAGE_IMAGE_ID;
+        images[mn].image = g_page_image_id;
         images[mn].flags = 0u;
         mn++;
     }
