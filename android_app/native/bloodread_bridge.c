@@ -76,7 +76,7 @@ static TextRun make_text(
     t.clip = (blood_f32x4){ 0.0f, 0.0f, g_width_dp, g_height_dp };
     t.byte_off = off;
     t.byte_len = len;
-    t.size_milli = (uint16_t)(size_sp * 1000.0f);
+    t.size_milli = (uint16_t)(size_sp * 64.0f);
     t.face = face;
     t.align = align;
     fill_text_rgba(t.rgba, rgb, 255u);
