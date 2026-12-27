@@ -1,0 +1,94 @@
+namespace bloodread
+
+/// Screen 3: Distraction-free fullscreen reader with tap-to-toggle overlay.
+pub fn draw_reader(s: AppState, st: ScreenStyles, mut v: ui.View<Msg>) {
+    let sp = spacing()
+
+    v.col("reader_root", ui.Box { h: .Fill, style: st.reader_canvas }) { mut v =>
+        // Reader error state: direct message and single action
+        if s.reader_error is .Some(err) {
+            v.col("reader_err_box", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: sp.s4, pad: ui.Insets.all(sp.s6) }) { mut v =>
+                v.text("reader_err_msg", err.message(), st.reader_text)
+                v.row("reader_err_btn", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, justify: .Center, style: st.primary_btn }) { mut v =>
+                    v.text("reader_err_btn_lbl", err.action_label(), st.primary_btn_text)
+                }
+                v.on_click(.DismissError)
+            }
+            return
+        }
+
+        // Top overlay bar (only visible after center tap)
+        if s.reader_overlay_visible {
+            let book_title = if s.active_book_index is .Some(idx) {
+                if idx < s.books.len() { s.books[idx].title } else { "Reader" }
+            } else {
+                "Reader"
+            }
+            v.row("reader_top_bar", ui.Box { h: .Fixed(56.0), align: .Center, gap: sp.s3, style: st.reader_overlay_bar }) { mut v =>
+                v.row("reader_back", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, pad: ui.Insets.xy(sp.s2, 0.0) }) { mut v =>
+                    v.text("reader_back_lbl", "Back", st.reader_text)
+                }
+                v.on_click(.CloseReader)
+
+                v.text("reader_title", book_title, st.reader_text)
+                v.space()
+
+                v.row("reader_settings", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, pad: ui.Insets.xy(sp.s2, 0.0) }) { mut v =>
+                    v.text("reader_settings_lbl", "Settings", st.reader_text)
+                }
+                v.on_click(.ToggleQuickSheet)
+            }
+        }
+
+        // Fullscreen page surface with 3 invisible horizontal tap zones
+        v.row("reader_stage", ui.Box { h: .Fill }) { mut v =>
+            v.col("tap_left", ui.Box { h: .Fill }) { mut _v => }
+            v.on_click(if s.settings.direction == .RightToLeft { .NextPage } else { .PrevPage })
+
+            v.col("tap_center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                if s.page_decode_elapsed_ms > READER_SPINNER_DELAY_MS {
+                    v.text("reader_loading", "Loading...", st.meta_text)
+                }
+            }
+            v.on_click(.ToggleReaderOverlay)
+
+            v.col("tap_right", ui.Box { h: .Fill }) { mut _v => }
+            v.on_click(if s.settings.direction == .RightToLeft { .PrevPage } else { .NextPage })
+        }
+
+        // Bottom overlay bar (only visible after center tap)
+        if s.reader_overlay_visible {
+            v.col("reader_bottom_bar", ui.Box { gap: sp.s2, style: st.reader_overlay_bar }) { mut v =>
+                // Progress slider track in accent.primary
+                let frac = if s.active_total_pages > 0 {
+                    s.active_page.to_f32() / s.active_total_pages.to_f32()
+                } else {
+                    0.0
+                }
+                v.row("reader_slider_track", ui.Box { h: .Fixed(CONTINUE_PROGRESS_HEIGHT_DP), style: st.progress_track }) { mut v =>
+                    v.col("reader_slider_fill", ui.Box { w: .Fixed(frac * 320.0), h: .Fixed(CONTINUE_PROGRESS_HEIGHT_DP), style: st.progress_fill }) { mut _v => }
+                }
+
+                v.row("reader_controls", ui.Box { align: .Center, gap: sp.s3 }) { mut v =>
+                    v.text("reader_page_counter", "${s.active_page} / ${s.active_total_pages}", st.reader_text)
+                    v.space()
+
+                    v.row("ctrl_mode", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, pad: ui.Insets.xy(sp.s2, 0.0) }) { mut v =>
+                        v.text("ctrl_mode_lbl", s.settings.page_mode.label(), st.reader_text)
+                    }
+                    v.on_click(.CyclePageMode)
+
+                    v.row("ctrl_dir", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, pad: ui.Insets.xy(sp.s2, 0.0) }) { mut v =>
+                        v.text("ctrl_dir_lbl", s.settings.direction.label(), st.reader_text)
+                    }
+                    v.on_click(.ToggleDirection)
+                }
+            }
+        }
+
+        // Optional Quick Settings bottom sheet
+        if s.quick_sheet_open {
+            draw_quick_sheet(s, st, mut v)
+        }
+    }
+}

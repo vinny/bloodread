@@ -1,0 +1,51 @@
+namespace bloodread
+
+/// Screen 2: Folders (real SAF directory hierarchy without flattening or device-wide scan).
+pub fn draw_folders(s: AppState, st: ScreenStyles, mut v: ui.View<Msg>) {
+    let sp = spacing()
+
+    v.col("folders_root", ui.Box { h: .Fill, gap: sp.s4, pad: ui.Insets.all(sp.s4), style: st.canvas }) { mut v =>
+        // Header with Back action, title, and single primary button on empty state
+        v.row("folders_header", ui.Box { align: .Center, gap: sp.s2 }) { mut v =>
+            v.row("folders_back", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, pad: ui.Insets.xy(sp.s2, 0.0) }) { mut v =>
+                v.text("folders_back_lbl", "Back", st.secondary_text)
+            }
+            v.on_click(.Navigate(.Library))
+            v.text("folders_title", "Folders", st.display_text)
+            v.space()
+        }
+
+        // Breadcrumb row
+        if !s.breadcrumbs.is_empty() {
+            v.row("folders_crumbs", ui.Box { gap: sp.s1, align: .Center }) { mut v =>
+                for i in 0..s.breadcrumbs.len() {
+                    if i > 0 {
+                        v.text("crumb_sep_${i}", "/", st.muted_text)
+                    }
+                    v.text("crumb_${i}", s.breadcrumbs[i].name, st.meta_text)
+                }
+            }
+        }
+
+        if s.granted_tree_uris.is_empty() {
+            v.col("folders_empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: sp.s4 }) { mut v =>
+                v.text("folders_empty_msg", "Only folders you grant are shown here.", st.secondary_text)
+                v.row("btn_add_folder", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, justify: .Center, style: st.primary_btn }) { mut v =>
+                    v.text("btn_add_folder_lbl", "Add folder", st.primary_btn_text)
+                }
+            }
+            return
+        }
+
+        v.scroll("folders_list_scroll", ui.Box { h: .Fill }) { mut v =>
+            v.col("folders_list", ui.Box { gap: sp.s2 }) { mut v =>
+                for i in 0..s.granted_tree_uris.len() {
+                    let uri = s.granted_tree_uris[i]
+                    v.row("tree_row_${i}", ui.Box { h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, gap: sp.s3, pad: ui.Insets.xy(sp.s3, sp.s2), style: st.surface }) { mut v =>
+                        v.text("tree_uri_${i}", uri, st.body_text)
+                    }
+                }
+            }
+        }
+    }
+}

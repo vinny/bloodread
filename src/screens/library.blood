@@ -1,0 +1,141 @@
+namespace bloodread
+
+/// Screen 1: Library (home shelf with Continue reading, quick filters, and 2:3 cover grid).
+pub fn draw_library(s: AppState, st: ScreenStyles, mut v: ui.View<Msg>) {
+    let sp = spacing()
+    let viewport_w = v.width()
+    let cols: u64 = if viewport_w >= 600.0 {
+        GRID_COLS_TABLET_MIN.to_u64()
+    } else {
+        GRID_COLS_PORTRAIT.to_u64()
+    }
+
+    v.col("library_root", ui.Box { h: .Fill, gap: sp.s4, pad: ui.Insets.all(sp.s4), style: st.canvas }) { mut v =>
+        // Lean top bar: title on left, Search and Add folder on right
+        v.row("library_header", ui.Box { align: .Center, gap: sp.s2 }) { mut v =>
+            v.text("library_title", "Library", st.display_text)
+            v.space()
+            v.row("btn_search", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, justify: .Center, pad: ui.Insets.xy(sp.s2, 0.0) }) { mut v =>
+                v.text("btn_search_lbl", "Search", st.secondary_text)
+            }
+            v.on_click(.ToggleSearch)
+
+            v.row("btn_folders", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, justify: .Center, pad: ui.Insets.xy(sp.s2, 0.0) }) { mut v =>
+                v.text("btn_folders_lbl", "Folders", st.accent_text)
+            }
+            v.on_click(.Navigate(.Folders))
+        }
+
+        // Empty state: one sentence and a single filled button
+        if s.books.is_empty() {
+            v.col("library_empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: sp.s4 }) { mut v =>
+                v.text("empty_msg", "No folders added yet.", st.secondary_text)
+                v.row("btn_choose_folder", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, justify: .Center, style: st.primary_btn }) { mut v =>
+                    v.text("btn_choose_folder_lbl", "Choose folder", st.primary_btn_text)
+                }
+                v.on_click(.Navigate(.Folders))
+            }
+            return
+        }
+
+        // Conditional Continue reading block
+        if s.continue_reading_index() is .Some(idx) {
+            let book = s.books[idx]
+            let pct = book.progress_pct()
+            v.row("continue_card", ui.Box { gap: sp.s3, pad: ui.Insets.all(sp.s3), align: .Center, style: st.surface }) { mut v =>
+                v.col("continue_cover", ui.Box { w: .Fixed(48.0), h: .Fixed(72.0), style: st.cover_placeholder }) { mut _v => }
+                v.col("continue_meta", ui.Box { w: .Fill, gap: sp.s1 }) { mut v =>
+                    v.text("continue_heading", "Continue reading", st.meta_text)
+                    v.text("continue_title", book.title, st.title_text)
+                    v.text("continue_sub", "Page ${book.current_page} of ${book.total_pages} · ${book.format.label()}", st.meta_text)
+                    v.row("continue_track", ui.Box { h: .Fixed(CONTINUE_PROGRESS_HEIGHT_DP), style: st.progress_track }) { mut v =>
+                        let frac = if book.total_pages > 0 {
+                            book.current_page.to_f32() / book.total_pages.to_f32()
+                        } else {
+                            0.0
+                        }
+                        let fill_w = (frac * 180.0)
+                        v.col("continue_fill", ui.Box { w: .Fixed(fill_w), h: .Fixed(CONTINUE_PROGRESS_HEIGHT_DP), style: st.progress_fill }) { mut _v => }
+                    }
+                }
+            }
+            v.on_click(.OpenBook(idx))
+        }
+
+        // Single-row quick filters
+        v.row("filter_row", ui.Box { gap: sp.s2 }) { mut v =>
+            draw_filter_chip(mut v, s.filter, .All, st)
+            draw_filter_chip(mut v, s.filter, .Comics, st)
+            draw_filter_chip(mut v, s.filter, .Pdf, st)
+            draw_filter_chip(mut v, s.filter, .Epub, st)
+        }
+
+        // 2:3 cover grid
+        let indices = s.visible_book_indices()
+        let content_w = if viewport_w > (sp.s4 * 2.0) {
+            viewport_w - (sp.s4 * 2.0)
+        } else {
+            NARROW_SCREEN_DP - (sp.s4 * 2.0)
+        }
+        let gap_total = sp.s3 * (cols.to_f32() - 1.0)
+        let cover_w = (content_w - gap_total) / cols.to_f32()
+        let cover_h = cover_w / COVER_ASPECT_RATIO
+
+        v.scroll("library_scroll", ui.Box { h: .Fill }) { mut v =>
+            v.col("library_grid", ui.Box { gap: sp.s4 }) { mut v =>
+                let pos: u64 = 0
+                while pos < indices.len() {
+                    let row_key = "row_${pos}"
+                    v.row(row_key, ui.Box { gap: sp.s3 }) { mut v =>
+                        for c in 0..cols {
+                            let item_pos = pos + c
+                            if item_pos < indices.len() {
+                                let book_idx = indices[item_pos]
+                                let book = s.books[book_idx]
+                                draw_cover_cell(mut v, book_idx, book, cover_w, cover_h, st)
+                            }
+                        }
+                    }
+                    pos += cols
+                }
+            }
+        }
+    }
+}
+
+fn draw_filter_chip(mut v: ui.View<Msg>, active: LibraryFilter, target: LibraryFilter, st: ScreenStyles) {
+    let is_active = active == target
+    let bg_style = if is_active { st.chip_active } else { st.chip_inactive }
+    let txt_style = if is_active { st.chip_active_text } else { st.chip_inactive_text }
+    let label = target.label()
+    v.row("chip_${label}", ui.Box { w: .Hug, h: .Fixed(36.0), align: .Center, justify: .Center, style: bg_style }) { mut v =>
+        v.text("chip_lbl_${label}", label, txt_style)
+    }
+    v.on_click(.SetFilter(target))
+}
+
+fn draw_cover_cell(
+    mut v: ui.View<Msg>,
+    book_idx: u64,
+    book: BookItem,
+    cover_w: f32,
+    cover_h: f32,
+    st: ScreenStyles,
+) {
+    let sp = spacing()
+    v.col("cell_${book_idx}", ui.Box { w: .Fixed(cover_w), gap: sp.s1 }) { mut v =>
+        v.col("cover_${book_idx}", ui.Box { w: .Fixed(cover_w), h: .Fixed(cover_h), style: st.cover_placeholder }) { mut v =>
+            // Neutral placeholder while cover loads; thin progress bar at base when started
+            if book.current_page > 0 && book.total_pages > 0 {
+                v.space()
+                let fill_w = (book.current_page.to_f32() / book.total_pages.to_f32()) * cover_w
+                v.col("cov_prog_${book_idx}", ui.Box { w: .Fixed(fill_w), h: .Fixed(COVER_PROGRESS_HEIGHT_DP), style: st.progress_fill }) { mut _v => }
+            }
+        }
+        v.text("cov_title_${book_idx}", book.title, st.cover_title)
+        if book.current_page > 0 && book.total_pages > 0 {
+            v.text("cov_meta_${book_idx}", "${book.progress_pct()}%", st.meta_text)
+        }
+    }
+    v.on_click(.OpenBook(book_idx))
+}

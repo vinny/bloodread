@@ -1,0 +1,88 @@
+namespace bloodread
+
+/// Screen 4: Quick Settings bottom sheet grouped into 3 short sections:
+/// Display, System, and Cache & Reset.
+pub fn draw_quick_sheet(s: AppState, st: ScreenStyles, mut v: ui.View<Msg>) {
+    let sp = spacing()
+
+    v.col("quick_sheet", ui.Box { gap: sp.s4, style: st.sheet_surface }) { mut v =>
+        v.row("qs_header", ui.Box { align: .Center }) { mut v =>
+            v.text("qs_title", "Quick settings", st.title_text)
+            v.space()
+            v.row("qs_close", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, pad: ui.Insets.xy(sp.s2, 0.0) }) { mut v =>
+                v.text("qs_close_lbl", "Done", st.accent_text)
+            }
+            v.on_click(.ToggleQuickSheet)
+        }
+
+        // Section 1: Display
+        v.col("qs_display", ui.Box { gap: sp.s2 }) { mut v =>
+            v.text("qs_display_title", "Display", st.meta_text)
+            v.row("qs_fit_row", ui.Box { gap: sp.s2 }) { mut v =>
+                draw_fit_option(mut v, s.settings.fit_mode, .FitWidth, st)
+                draw_fit_option(mut v, s.settings.fit_mode, .FitHeight, st)
+                draw_fit_option(mut v, s.settings.fit_mode, .Original, st)
+            }
+            v.row("qs_mode_row", ui.Box { gap: sp.s2 }) { mut v =>
+                draw_dir_option(mut v, s.settings.direction, .LeftToRight, st)
+                draw_dir_option(mut v, s.settings.direction, .RightToLeft, st)
+            }
+        }
+
+        // Section 2: System
+        v.col("qs_system", ui.Box { gap: sp.s2 }) { mut v =>
+            v.text("qs_system_title", "System", st.meta_text)
+            v.row("qs_theme_row", ui.Box { gap: sp.s2 }) { mut v =>
+                draw_theme_option(mut v, s.settings.theme, .Light, st)
+                draw_theme_option(mut v, s.settings.theme, .Dark, st)
+                draw_theme_option(mut v, s.settings.theme, .Oled, st)
+            }
+        }
+
+        // Section 3: Cache & Reset (max 1 filled button per modal)
+        v.col("qs_cache", ui.Box { gap: sp.s2 }) { mut v =>
+            v.text("qs_cache_title", "Cache & Reset", st.meta_text)
+            v.row("qs_actions", ui.Box { gap: sp.s3, align: .Center }) { mut v =>
+                v.row("btn_clear_cache", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, style: st.secondary_btn }) { mut v =>
+                    v.text("btn_clear_cache_lbl", "Clear cache", st.body_text)
+                }
+                v.on_click(.ClearThumbnailCache)
+
+                v.row("btn_reset", ui.Box { w: .Hug, h: .Fixed(MIN_TOUCH_TARGET_DP), align: .Center, style: st.primary_btn }) { mut v =>
+                    v.text("btn_reset_lbl", "Reset defaults", st.primary_btn_text)
+                }
+                v.on_click(.ResetDefaults)
+            }
+        }
+    }
+}
+
+fn draw_fit_option(mut v: ui.View<Msg>, active: FitMode, target: FitMode, st: ScreenStyles) {
+    let label = target.label()
+    let bg_st = if active == target { st.chip_active } else { st.chip_inactive }
+    let tx_st = if active == target { st.chip_active_text } else { st.chip_inactive_text }
+    v.row("fit_${label}", ui.Box { w: .Hug, h: .Fixed(36.0), align: .Center, style: bg_st }) { mut v =>
+        v.text("fit_lbl_${label}", label, tx_st)
+    }
+    v.on_click(.SetFitMode(target))
+}
+
+fn draw_dir_option(mut v: ui.View<Msg>, active: ReadingDirection, target: ReadingDirection, st: ScreenStyles) {
+    let label = target.label()
+    let bg_st = if active == target { st.chip_active } else { st.chip_inactive }
+    let tx_st = if active == target { st.chip_active_text } else { st.chip_inactive_text }
+    v.row("dir_${label}", ui.Box { w: .Hug, h: .Fixed(36.0), align: .Center, style: bg_st }) { mut v =>
+        v.text("dir_lbl_${label}", label, tx_st)
+    }
+    v.on_click(.SetDirection(target))
+}
+
+fn draw_theme_option(mut v: ui.View<Msg>, active: ThemeMode, target: ThemeMode, st: ScreenStyles) {
+    let label = target.label()
+    let bg_st = if active == target { st.chip_active } else { st.chip_inactive }
+    let tx_st = if active == target { st.chip_active_text } else { st.chip_inactive_text }
+    v.row("theme_${label}", ui.Box { w: .Hug, h: .Fixed(36.0), align: .Center, style: bg_st }) { mut v =>
+        v.text("theme_lbl_${label}", label, tx_st)
+    }
+    v.on_click(.SetTheme(target))
+}

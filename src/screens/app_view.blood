@@ -1,0 +1,11 @@
+namespace bloodread
+
+/// Top-level BloodRead view dispatcher routing to the active screen.
+pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
+    let st = build_styles(mut v, s.settings.theme)
+    match s.route {
+        .Library => draw_library(s, st, mut v)
+        .Folders => draw_folders(s, st, mut v)
+        .Reader => draw_reader(s, st, mut v)
+    }
+}

@@ -1,0 +1,209 @@
+namespace bloodread
+
+/// Converts a single sRGB channel byte (0..=255) to a linear-light float (0.0..=1.0).
+fn srgb_channel_to_linear(v: u8) -> f32 {
+    let x = v.to_f32() / 255.0
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        // Fast accurate approximation for sRGB gamma 2.4 used without extra deps.
+        let t = (x + 0.055) / 1.055
+        t * t * (0.2 + 0.8 * t)
+    }
+}
+
+/// Converts a locked ColorToken into a linear RGBA ui.Color.
+pub fn token_color(c: ColorToken) -> ui.Color {
+    ui.Color {
+        r: srgb_channel_to_linear(c.r()),
+        g: srgb_channel_to_linear(c.g()),
+        b: srgb_channel_to_linear(c.b()),
+        a: 1.0,
+    }
+}
+
+/// Converts a locked ColorToken into a linear RGBA ui.Color with explicit alpha.
+pub fn token_color_alpha(c: ColorToken, a: f32) -> ui.Color {
+    ui.Color {
+        r: srgb_channel_to_linear(c.r()),
+        g: srgb_channel_to_linear(c.g()),
+        b: srgb_channel_to_linear(c.b()),
+        a,
+    }
+}
+
+/// Returns a ui.Font mapped to a locked TypeToken.
+pub fn token_font(tok: TypeToken) -> ui.Font {
+    let face = if tok.weight >= 600 {
+        ui.FACE_SEMIBOLD
+    } else if tok.weight >= 500 {
+        ui.FACE_MEDIUM
+    } else {
+        ui.FACE_REGULAR
+    }
+    ui.Font.sized(tok.size_sp.to_f32(), face)
+}
+
+/// Shared surface and typography styles derived strictly from design tokens.
+pub struct ScreenStyles {
+    pub canvas: ui.StyleId
+    pub surface: ui.StyleId
+    pub elevated: ui.StyleId
+    pub border_top: ui.StyleId
+    pub display_text: ui.StyleId
+    pub title_text: ui.StyleId
+    pub body_text: ui.StyleId
+    pub secondary_text: ui.StyleId
+    pub muted_text: ui.StyleId
+    pub cover_title: ui.StyleId
+    pub meta_text: ui.StyleId
+    pub accent_text: ui.StyleId
+    pub primary_btn: ui.StyleId
+    pub primary_btn_text: ui.StyleId
+    pub secondary_btn: ui.StyleId
+    pub chip_active: ui.StyleId
+    pub chip_inactive: ui.StyleId
+    pub chip_active_text: ui.StyleId
+    pub chip_inactive_text: ui.StyleId
+    pub cover_placeholder: ui.StyleId
+    pub progress_track: ui.StyleId
+    pub progress_fill: ui.StyleId
+    pub reader_canvas: ui.StyleId
+    pub reader_overlay_bar: ui.StyleId
+    pub reader_text: ui.StyleId
+    pub sheet_surface: ui.StyleId
+}
+
+/// Interns all shared BloodRead styles for the current frame.
+pub fn build_styles(mut v: ui.View<Msg>, mode: ThemeMode) -> ScreenStyles {
+    let p = palette_for(mode)
+    let ts = type_scale()
+    let sp = spacing()
+    let rd = radii()
+
+    let bg_canvas = token_color(p.bg_canvas)
+    let bg_surface = token_color(p.bg_surface)
+    let bg_elevated = token_color(p.bg_elevated)
+    let fg_primary = token_color(p.text_primary)
+    let fg_secondary = token_color(p.text_secondary)
+    let fg_muted = token_color(p.text_muted)
+    let border = token_color(p.border_subtle)
+    let accent = token_color(p.accent_primary)
+    let accent_soft = token_color(p.accent_soft)
+    let reader_bg = token_color(p.reader_bg)
+    let white = token_color(ColorToken.hex(0xFFFFFF))
+    let reader_fg = token_color(ColorToken.hex(0xF2F2F3))
+    let reader_bar = token_color_alpha(p.reader_bg, 0.90)
+
+    ScreenStyles {
+        canvas: v.style(ui.Style { bg: .Some(bg_canvas) }),
+        surface: v.style(ui.Style {
+            bg: .Some(bg_surface)
+            radius: rd.control
+        }),
+        elevated: v.style(ui.Style {
+            bg: .Some(bg_elevated)
+            radius: rd.control
+        }),
+        border_top: v.style(ui.Style {
+            bg: .Some(border)
+        }),
+        display_text: v.style(ui.Style {
+            font: token_font(ts.display)
+            color: .Some(fg_primary)
+        }),
+        title_text: v.style(ui.Style {
+            font: token_font(ts.title)
+            color: .Some(fg_primary)
+        }),
+        body_text: v.style(ui.Style {
+            font: token_font(ts.body)
+            color: .Some(fg_primary)
+        }),
+        secondary_text: v.style(ui.Style {
+            font: token_font(ts.body)
+            color: .Some(fg_secondary)
+        }),
+        muted_text: v.style(ui.Style {
+            font: token_font(ts.body)
+            color: .Some(fg_muted)
+        }),
+        cover_title: v.style(ui.Style {
+            font: token_font(ts.cover_title)
+            color: .Some(fg_primary)
+        }),
+        meta_text: v.style(ui.Style {
+            font: token_font(ts.meta)
+            color: .Some(fg_secondary)
+        }),
+        accent_text: v.style(ui.Style {
+            font: token_font(ts.body)
+            color: .Some(accent)
+        }),
+        primary_btn: v.style(ui.Style {
+            bg: .Some(accent)
+            radius: rd.control
+            pad: ui.Insets.xy(sp.s4, sp.s3)
+        }),
+        primary_btn_text: v.style(ui.Style {
+            font: token_font(ts.body)
+            color: .Some(white)
+        }),
+        secondary_btn: v.style(ui.Style {
+            bg: .Some(bg_surface)
+            border_w: 1.0
+            border: .Some(border)
+            radius: rd.control
+            pad: ui.Insets.xy(sp.s3, sp.s2)
+        }),
+        chip_active: v.style(ui.Style {
+            bg: .Some(accent_soft)
+            radius: rd.control
+            pad: ui.Insets.xy(sp.s3, sp.s2)
+        }),
+        chip_inactive: v.style(ui.Style {
+            bg: .Some(bg_elevated)
+            radius: rd.control
+            pad: ui.Insets.xy(sp.s3, sp.s2)
+        }),
+        chip_active_text: v.style(ui.Style {
+            font: token_font(ts.meta)
+            color: .Some(accent)
+        }),
+        chip_inactive_text: v.style(ui.Style {
+            font: token_font(ts.meta)
+            color: .Some(fg_secondary)
+        }),
+        cover_placeholder: v.style(ui.Style {
+            bg: .Some(bg_elevated)
+            radius: rd.cover
+            clip_children: true
+        }),
+        progress_track: v.style(ui.Style {
+            bg: .Some(bg_elevated)
+            radius: rd.cover
+        }),
+        progress_fill: v.style(ui.Style {
+            bg: .Some(accent)
+            radius: rd.cover
+        }),
+        reader_canvas: v.style(ui.Style {
+            bg: .Some(reader_bg)
+        }),
+        reader_overlay_bar: v.style(ui.Style {
+            bg: .Some(reader_bar)
+            pad: ui.Insets.xy(sp.s4, sp.s3)
+        }),
+        reader_text: v.style(ui.Style {
+            font: token_font(ts.title)
+            color: .Some(reader_fg)
+        }),
+        sheet_surface: v.style(ui.Style {
+            bg: .Some(bg_surface)
+            radius: rd.sheet
+            pad: ui.Insets.all(sp.s4)
+            overlay: true
+            blocks_input: true
+        }),
+    }
+}
