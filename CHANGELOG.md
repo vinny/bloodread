@@ -14,5 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - App state, routes, format detection, quick filters, reading settings, and pure `update` / tap-zone reducer (`src/app/state.blood`, `src/app/msg.blood`).
 - `blood-android-fs` `v0.2.0` SAF folder adapter (`src/library/fs_adapter.blood`) and JSON store (`src/library/store.blood`) for preferences, granted tree URIs, and reading progress.
 - Four token-driven English UI screens built on `pkg/ui`: `Library`, `Folders`, `Reader`, and `Quick Settings` (`src/screens/`).
-- `CBZ/ZIP` reader (`src/reader/cbz.blood`), `ComicInfo.xml` parser (`src/reader/comic_info.blood`), and `PDF` metadata helper (`src/reader/pdf_meta.blood`) reusing `pkg/zip`, `pkg/xml`, and `pkg/pdf`.
+- `CBZ/ZIP` reader (`src/reader/cbz.blood`), `ComicInfo.xml` parser (`src/reader/comic_info.blood`), `PDF` metadata helper (`src/reader/pdf_meta.blood`), and RGBA8 page decode/resize helper (`src/reader/page_decode.blood`) reusing `pkg/zip`, `pkg/xml`, `pkg/pdf`, and `pkg/image`.
+- Vendored `pkg/ui/android` C23 Vulkan host, ABI headers, and `BloodView` Java classes under `android/` and `mac/`.
+- Android Activity (`native/java/com/vinny/bloodread/BloodReadActivity.java`), `native/AndroidManifest.xml`, external SAF event handler (`src/app/events.blood`), and reproducible `arm64-v8a` APK build script (`scripts/build-apk.ps1`, no Gradle, auto-cleans build caches).
 - Host-side unit and `AndroidFs.Mock` test suites (`tests/`).
