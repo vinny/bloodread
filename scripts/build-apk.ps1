@@ -40,7 +40,7 @@ try {
 
     Push-Location $Root
     try {
-        & blood build bloodread.main --emit cdylib --target android-arm64 -o $BloodSo
+        & blood build bloodread_android.main --emit cdylib --target android-arm64 -o $BloodSo
         if ($LASTEXITCODE -ne 0) { throw "blood build failed with exit code $LASTEXITCODE" }
     } finally {
         Pop-Location
@@ -51,7 +51,7 @@ try {
     & $Strip.FullName --strip-unneeded $SoPath
 
     $JavaFiles = @()
-    $JavaFiles += Get-ChildItem "$Root\android\java" -Recurse -Filter "*.java" | Select-Object -ExpandProperty FullName
+    $JavaFiles += Get-ChildItem "$Root\android_app\android\java" -Recurse -Filter "*.java" | Select-Object -ExpandProperty FullName
     $JavaFiles += Get-ChildItem "$Root\native\java" -Recurse -Filter "*.java" | Select-Object -ExpandProperty FullName
 
     & javac -source 11 -target 11 -cp $AndroidJar -d "$Work\classes" @JavaFiles

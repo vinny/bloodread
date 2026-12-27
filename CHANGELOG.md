@@ -18,3 +18,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vendored `pkg/ui/android` C23 Vulkan host, ABI headers, and `BloodView` Java classes under `android/` and `mac/`.
 - Android Activity (`native/java/com/vinny/bloodread/BloodReadActivity.java`), `native/AndroidManifest.xml`, external SAF event handler (`src/app/events.blood`), and reproducible `arm64-v8a` APK build script (`scripts/build-apk.ps1`, no Gradle, auto-cleans build caches).
 - Host-side unit and `AndroidFs.Mock` test suites (`tests/`).
+- Dedicated `android_app/` workspace member (`bloodread_android`) linking the `ui.android` C23 Vulkan host, `BloodView`, and pure-Blood design token exports into a single `arm64-v8a` `cdylib`.
+- Verified first signed debug APK (`dist/bloodread.apk`, 393,694 B; stripped `libbloodread.so`: 301,936 B) on a physical **moto g85 5G** (Android 16, `arm64-v8a`, cold start `429 ms`, live `Light` → `Dark` → `OLED` touch transitions).

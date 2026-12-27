@@ -1,0 +1,55 @@
+namespace bloodread_android
+
+/// Anchor keeping native/bloodread_bridge.c linked inside the arm64 cdylib.
+extern service BridgeAnchor {
+    fn touch() = "bloodread_bridge_anchor"
+}
+
+fn mode_from_id(id: i32) -> bloodread.ThemeMode {
+    match id {
+        1 => .Dark
+        2 => .Oled
+        _ => .Light
+    }
+}
+
+/// Returns packed 0xRRGGBB canvas background color for theme id (0=Light, 1=Dark, 2=OLED).
+@export("bloodread_palette_bg")
+pub fn palette_bg(mode_id: i32) -> u32 needs { BridgeAnchor } {
+    BridgeAnchor.touch()
+    bloodread.palette_for(mode_from_id(mode_id)).bg_canvas.rgb
+}
+
+/// Returns packed 0xRRGGBB surface color for theme id (0=Light, 1=Dark, 2=OLED).
+@export("bloodread_palette_surface")
+pub fn palette_surface(mode_id: i32) -> u32 {
+    bloodread.palette_for(mode_from_id(mode_id)).bg_surface.rgb
+}
+
+/// Returns packed 0xRRGGBB accent color for theme id (0=Light, 1=Dark, 2=OLED).
+@export("bloodread_palette_accent")
+pub fn palette_accent(mode_id: i32) -> u32 {
+    bloodread.palette_for(mode_from_id(mode_id)).accent_primary.rgb
+}
+
+/// Returns packed 0xRRGGBB primary text color for theme id (0=Light, 1=Dark, 2=OLED).
+@export("bloodread_palette_text")
+pub fn palette_text(mode_id: i32) -> u32 {
+    bloodread.palette_for(mode_from_id(mode_id)).text_primary.rgb
+}
+
+/// Returns the minimum accessible touch target in dp from the locked design tokens.
+@export("bloodread_touch_target_dp")
+pub fn touch_target_dp() -> f32 {
+    bloodread.MIN_TOUCH_TARGET_DP
+}
+
+/// Root anchor for `blood build bloodread_android.main --emit cdylib`.
+pub fn main() -> u8 {
+    let _ = provide { BridgeAnchor } { palette_bg(0) }
+    let _ = palette_surface(0)
+    let _ = palette_accent(0)
+    let _ = palette_text(0)
+    let _ = touch_target_dp()
+    0u8
+}

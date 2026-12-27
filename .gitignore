@@ -1,6 +1,7 @@
 .blood/
 target/
 build/
+dist/
 *.exe
 *.pdb
 *.so
