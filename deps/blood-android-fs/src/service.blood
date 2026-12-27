@@ -1,0 +1,103 @@
+namespace blood_android_fs
+
+/// Effect service abstracting Android runtime file permission and SAF operations.
+/// Tests provide AndroidFs.Mock; Android hosts provide AndroidFs.Live.
+pub service AndroidFs {
+    fn check_permission(permission: Permission) -> PermissionStatus fails { FsError }
+    fn request_permission(permission: Permission, request_code: i32) fails { FsError }
+    fn poll_result(request_code: i32) -> PollStatus fails { FsError }
+    fn open_document_picker(request_code: i32) fails { FsError }
+    fn open_document_picker_mime(request_code: i32, mime_type: str) fails { FsError }
+    fn poll_document(request_code: i32) -> DocumentPoll fails { FsError }
+    fn open_folder_picker(request_code: i32) fails { FsError }
+    fn poll_tree(request_code: i32) -> TreePoll fails { FsError }
+    fn list_tree(tree_uri: str, folder_uri: str) -> Vec<TreeEntry> fails { FsError }
+    fn open_tree_document(doc_uri: str) -> DocumentFd fails { FsError }
+    fn document_size(fd: DocumentFd) -> u64 fails { FsError }
+    fn document_read_at(fd: DocumentFd, offset: u64, mut buf: [u8]) -> u64 fails { FsError }
+    fn close_document(move fd: DocumentFd) fails { FsError }
+}
+
+/// Checks the current status of a permission.
+pub fn check(permission: Permission) -> PermissionStatus needs { AndroidFs } fails { FsError } {
+    AndroidFs.check_permission(permission)?
+}
+
+/// Starts an asynchronous permission request with the given request code.
+pub fn request(permission: Permission, request_code: i32) needs { AndroidFs } fails { FsError } {
+    AndroidFs.request_permission(permission, request_code)?
+}
+
+/// Polls the result of a previously issued permission request.
+pub fn poll(request_code: i32) -> PollStatus needs { AndroidFs } fails { FsError } {
+    AndroidFs.poll_result(request_code)?
+}
+
+/// Returns true when the given permission is currently granted.
+pub fn has_permission(permission: Permission) -> bool needs { AndroidFs } fails { FsError } {
+    check(permission)?.is_granted()
+}
+
+/// Opens Android's Storage Access Framework document picker.
+pub fn open_document_picker(request_code: i32) needs { AndroidFs } fails { FsError } {
+    AndroidFs.open_document_picker(request_code)?
+}
+
+/// Opens Android's SAF document picker filtered by a MIME type string.
+pub fn open_document_picker_mime(request_code: i32, mime_type: str) needs { AndroidFs } fails { FsError } {
+    AndroidFs.open_document_picker_mime(request_code, mime_type)?
+}
+
+/// Opens Android's SAF document picker filtered by a MimeFilter preset.
+pub fn open_document_picker_for(request_code: i32, filter: MimeFilter) needs { AndroidFs } fails { FsError } {
+    open_document_picker_mime(request_code, filter.as_str())?
+}
+
+/// Polls the result of a previously issued SAF document picker request.
+pub fn poll_document(request_code: i32) -> DocumentPoll needs { AndroidFs } fails { FsError } {
+    AndroidFs.poll_document(request_code)?
+}
+
+/// Opens Android's SAF folder picker (ACTION_OPEN_DOCUMENT_TREE).
+pub fn open_folder_picker(request_code: i32) needs { AndroidFs } fails { FsError } {
+    AndroidFs.open_folder_picker(request_code)?
+}
+
+/// Polls the result of a previously issued SAF folder picker request.
+pub fn poll_tree(request_code: i32) -> TreePoll needs { AndroidFs } fails { FsError } {
+    AndroidFs.poll_tree(request_code)?
+}
+
+/// Lists direct children of folder_uri (or the tree root when empty) inside tree_uri.
+pub fn list_tree(tree_uri: str, folder_uri: str) -> Vec<TreeEntry> needs { AndroidFs } fails { FsError } {
+    AndroidFs.list_tree(tree_uri, folder_uri)?
+}
+
+/// Opens a child document URI from a granted SAF tree as a linear DocumentFd.
+pub fn open_tree_document(doc_uri: str) -> DocumentFd needs { AndroidFs } fails { FsError } {
+    AndroidFs.open_tree_document(doc_uri)?
+}
+
+/// Returns the total byte length of an open DocumentFd.
+pub fn document_size(fd: DocumentFd) -> u64 needs { AndroidFs } fails { FsError } {
+    AndroidFs.document_size(fd)?
+}
+
+/// Reads bytes from an open DocumentFd starting at offset into buf.
+pub fn document_read_at(fd: DocumentFd, offset: u64, mut buf: [u8]) -> u64 needs { AndroidFs } fails { FsError } {
+    AndroidFs.document_read_at(fd, offset, mut buf)?
+}
+
+/// Closes a linear DocumentFd through the active AndroidFs layer.
+pub fn close_document(move fd: DocumentFd) needs { AndroidFs } fails { FsError } {
+    AndroidFs.close_document(move fd)?
+}
+
+/// Closes a linear DocumentFd, discarding close errors (for defer blocks).
+pub fn close_document_quiet(move fd: DocumentFd) needs { AndroidFs } {
+    try {
+        AndroidFs.close_document(move fd)?
+    } catch {
+        FsError { kind: _, code: _ } => ()
+    }
+}

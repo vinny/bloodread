@@ -1,0 +1,643 @@
+namespace blood_android_fs
+
+/// Scripted behavior for a single permission under AndroidFs.Mock.
+pub struct MockRule {
+    pub permission: Permission
+    pub initial_status: PermissionStatus
+    /// Outcomes returned for consecutive request_permission calls.
+    /// After the list is exhausted, the last outcome is repeated.
+    pub responses: Vec<PermissionStatus>
+    /// Number of poll_result calls that return Pending before completing.
+    pub polls_until_ready: u64 = 0
+}
+
+/// Builds a mock rule that starts with the given status and never changes.
+pub fn MockRule.constant(permission: Permission, status: PermissionStatus) -> MockRule {
+    MockRule {
+        permission,
+        initial_status: status,
+        responses: [],
+        polls_until_ready: 0,
+    }
+}
+
+/// Builds a mock rule with scripted responses and an optional pending poll count.
+pub fn MockRule.scripted(
+    permission: Permission,
+    initial_status: PermissionStatus,
+    move responses: Vec<PermissionStatus>,
+    polls_until_ready: u64,
+) -> MockRule {
+    MockRule {
+        permission,
+        initial_status,
+        responses,
+        polls_until_ready,
+    }
+}
+
+/// Scripted outcome for a SAF document picker call under AndroidFs.Mock.
+@derive(Copy, Eq, Show)
+pub enum MockDocumentOutcome {
+    Cancelled
+    Fd(i32)
+}
+
+/// Scripted behavior for consecutive open_document_picker calls.
+pub struct MockDocumentRule {
+    pub outcomes: Vec<MockDocumentOutcome>
+    pub polls_until_ready: u64 = 0
+}
+
+/// Builds a document rule with scripted outcomes and pending poll count.
+pub fn MockDocumentRule.scripted(
+    move outcomes: Vec<MockDocumentOutcome>,
+    polls_until_ready: u64,
+) -> MockDocumentRule {
+    MockDocumentRule {
+        outcomes,
+        polls_until_ready,
+    }
+}
+
+/// Scripted file contents associated with a mock fd.
+pub struct MockDocumentContent {
+    pub fd: i32
+    pub data: Vec<u8>
+}
+
+/// Scripted outcome for a SAF folder picker call under AndroidFs.Mock.
+pub enum MockTreeOutcome {
+    Cancelled
+    Uri(str)
+}
+
+/// Scripted behavior for consecutive open_folder_picker calls.
+pub struct MockTreeRule {
+    pub outcomes: Vec<MockTreeOutcome>
+    pub polls_until_ready: u64 = 0
+}
+
+/// Builds a tree rule with scripted outcomes and pending poll count.
+pub fn MockTreeRule.scripted(
+    move outcomes: Vec<MockTreeOutcome>,
+    polls_until_ready: u64,
+) -> MockTreeRule {
+    MockTreeRule {
+        outcomes,
+        polls_until_ready,
+    }
+}
+
+/// Scripted directory listing for a (tree_uri, folder_uri) pair under AndroidFs.Mock.
+pub struct MockTreeFolder {
+    pub tree_uri: str
+    pub folder_uri: str
+    pub entries: Vec<TreeEntry>
+}
+
+/// Scripted mapping from a child document URI inside a tree to a mock fd.
+pub struct MockTreeFile {
+    pub doc_uri: str
+    pub fd: i32
+}
+
+/// Configuration passed to AndroidFs.Mock.
+pub struct MockConfig {
+    pub rules: Vec<MockRule>
+    pub document_rule: MockDocumentRule = MockDocumentRule { outcomes: [], polls_until_ready: 0 }
+    pub document_contents: Vec<MockDocumentContent> = []
+    pub tree_rule: MockTreeRule = MockTreeRule { outcomes: [], polls_until_ready: 0 }
+    pub tree_folders: Vec<MockTreeFolder> = []
+    pub tree_files: Vec<MockTreeFile> = []
+    pub initialized: bool = true
+}
+
+/// Creates a default initialized mock configuration with no document or tree rules.
+pub fn MockConfig.new(move rules: Vec<MockRule>) -> MockConfig {
+    MockConfig {
+        rules,
+        document_rule: MockDocumentRule { outcomes: [], polls_until_ready: 0 },
+        document_contents: [],
+        tree_rule: MockTreeRule { outcomes: [], polls_until_ready: 0 },
+        tree_folders: [],
+        tree_files: [],
+        initialized: true,
+    }
+}
+
+/// Creates an initialized mock configuration with both permission and document rules.
+pub fn MockConfig.with_documents(
+    move rules: Vec<MockRule>,
+    move document_rule: MockDocumentRule,
+) -> MockConfig {
+    MockConfig {
+        rules,
+        document_rule,
+        document_contents: [],
+        tree_rule: MockTreeRule { outcomes: [], polls_until_ready: 0 },
+        tree_folders: [],
+        tree_files: [],
+        initialized: true,
+    }
+}
+
+/// Creates an initialized mock configuration with document rules and file bytes.
+pub fn MockConfig.with_document_contents(
+    move rules: Vec<MockRule>,
+    move document_rule: MockDocumentRule,
+    move document_contents: Vec<MockDocumentContent>,
+) -> MockConfig {
+    MockConfig {
+        rules,
+        document_rule,
+        document_contents,
+        tree_rule: MockTreeRule { outcomes: [], polls_until_ready: 0 },
+        tree_folders: [],
+        tree_files: [],
+        initialized: true,
+    }
+}
+
+/// Creates an initialized mock configuration with scripted SAF tree support.
+pub fn MockConfig.with_trees(
+    move tree_rule: MockTreeRule,
+    move tree_folders: Vec<MockTreeFolder>,
+    move tree_files: Vec<MockTreeFile>,
+    move document_contents: Vec<MockDocumentContent>,
+) -> MockConfig {
+    MockConfig {
+        rules: [],
+        document_rule: MockDocumentRule { outcomes: [], polls_until_ready: 0 },
+        document_contents,
+        tree_rule,
+        tree_folders,
+        tree_files,
+        initialized: true,
+    }
+}
+
+/// Creates an uninitialized mock configuration to simulate missing bridge init.
+pub fn MockConfig.uninitialized() -> MockConfig {
+    MockConfig {
+        rules: [],
+        document_rule: MockDocumentRule { outcomes: [], polls_until_ready: 0 },
+        document_contents: [],
+        tree_rule: MockTreeRule { outcomes: [], polls_until_ready: 0 },
+        tree_folders: [],
+        tree_files: [],
+        initialized: false,
+    }
+}
+
+@derive(Copy, Eq)
+priv struct StatusEntry {
+    permission: Permission
+    status: PermissionStatus
+}
+
+@derive(Copy, Eq)
+priv struct RequestCounter {
+    permission: Permission
+    count: u64
+}
+
+@derive(Copy, Eq)
+priv struct PendingEntry {
+    request_code: i32
+    permission: Permission
+    remaining_polls: u64
+    outcome: PermissionStatus
+    completed: bool
+}
+
+@derive(Copy, Eq)
+priv struct PendingDocEntry {
+    request_code: i32
+    remaining_polls: u64
+    outcome: MockDocumentOutcome
+    completed: bool
+    consumed: bool
+}
+
+priv struct PendingTreeEntry {
+    request_code: i32
+    remaining_polls: u64
+    outcome: MockTreeOutcome
+    completed: bool
+    consumed: bool
+}
+
+priv struct MockState {
+    initialized: bool
+    rules: Vec<MockRule>
+    document_rule: MockDocumentRule
+    document_counter: u64
+    tree_rule: MockTreeRule
+    tree_counter: u64
+    statuses: Vec<StatusEntry>
+    counters: Vec<RequestCounter>
+    requests: Vec<PendingEntry>
+    doc_requests: Vec<PendingDocEntry>
+    tree_requests: Vec<PendingTreeEntry>
+    document_contents: Vec<MockDocumentContent>
+    tree_folders: Vec<MockTreeFolder>
+    tree_files: Vec<MockTreeFile>
+    closed_fds: Vec<i32>
+}
+
+priv fn find_status(statuses: Vec<StatusEntry>, permission: Permission) -> PermissionStatus {
+    for entry in statuses {
+        if entry.permission == permission {
+            return entry.status
+        }
+    }
+    .Denied
+}
+
+priv fn set_status(mut statuses: Vec<StatusEntry>, permission: Permission, status: PermissionStatus) {
+    for i in 0..statuses.len() {
+        if statuses[i].permission == permission {
+            statuses[i].status = status
+            return
+        }
+    }
+    statuses.push(StatusEntry { permission, status })
+}
+
+priv fn next_response(mut state: MockState, permission: Permission) -> (PermissionStatus, u64) {
+    let idx: u64 = 0
+    let found = false
+    for i in 0..state.counters.len() {
+        if state.counters[i].permission == permission {
+            idx = state.counters[i].count
+            state.counters[i].count += 1
+            found = true
+            break
+        }
+    }
+    if !found {
+        state.counters.push(RequestCounter { permission, count: 1 })
+    }
+
+    for rule in state.rules {
+        if rule.permission == permission {
+            let n = rule.responses.len()
+            if n == 0 {
+                return (rule.initial_status, rule.polls_until_ready)
+            }
+            let pick = if idx < n { idx } else { n - 1 }
+            return (rule.responses[pick], rule.polls_until_ready)
+        }
+    }
+    (.Denied, 0)
+}
+
+priv fn next_document_outcome(mut state: MockState) -> (MockDocumentOutcome, u64) {
+    let idx = state.document_counter
+    state.document_counter += 1
+    let n = state.document_rule.outcomes.len()
+    if n == 0 {
+        return (.Cancelled, state.document_rule.polls_until_ready)
+    }
+    let pick = if idx < n { idx } else { n - 1 }
+    (state.document_rule.outcomes[pick], state.document_rule.polls_until_ready)
+}
+
+priv fn next_tree_outcome(mut state: MockState) -> (MockTreeOutcome, u64) {
+    let idx = state.tree_counter
+    state.tree_counter += 1
+    let n = state.tree_rule.outcomes.len()
+    if n == 0 {
+        return (.Cancelled, state.tree_rule.polls_until_ready)
+    }
+    let pick = if idx < n { idx } else { n - 1 }
+    (state.tree_rule.outcomes[pick].clone(), state.tree_rule.polls_until_ready)
+}
+
+priv fn build_mock_state(move config: MockConfig) -> MockState {
+    let statuses: Vec<StatusEntry> = []
+    for rule in config.rules {
+        set_status(mut statuses, rule.permission, rule.initial_status)
+    }
+    MockState {
+        initialized: config.initialized,
+        rules: config.rules,
+        document_rule: config.document_rule,
+        document_counter: 0,
+        tree_rule: config.tree_rule,
+        tree_counter: 0,
+        statuses,
+        counters: [],
+        requests: [],
+        doc_requests: [],
+        tree_requests: [],
+        document_contents: config.document_contents,
+        tree_folders: config.tree_folders,
+        tree_files: config.tree_files,
+        closed_fds: [],
+    }
+}
+
+priv fn make_shared_state(move config: MockConfig) -> std.sync.Shared<std.sync.Mutex<MockState>> {
+    let initial = build_mock_state(move config)
+    std.sync.Shared.new_mutex<MockState>(move initial)
+}
+
+/// In-memory test layer for AndroidFs that runs on any host without Android.
+pub layer AndroidFs.Mock(move config: MockConfig): AndroidFs {
+    let state: std.sync.Shared<std.sync.Mutex<MockState>> = make_shared_state(move config)
+
+    fn check_permission(permission: Permission) -> PermissionStatus fails { FsError } {
+        std.sync.Shared.with_mutex<MockState, PermissionStatus>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            find_status(st.statuses, permission)
+        }
+    }
+
+    fn request_permission(permission: Permission, request_code: i32) fails { FsError } {
+        std.sync.Shared.with_mutex<MockState, ()>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            if request_code <= 0 {
+                fail FsError.new(.InvalidRequestCode, request_code)
+            }
+            for req in st.requests {
+                if req.request_code == request_code && !req.completed {
+                    fail FsError.new(.AlreadyPending, request_code)
+                }
+            }
+            let (outcome, polls_until_ready) = next_response(mut st, permission)
+            st.requests.push(PendingEntry {
+                request_code,
+                permission,
+                remaining_polls: polls_until_ready,
+                outcome,
+                completed: false,
+            })
+        }
+    }
+
+    fn poll_result(request_code: i32) -> PollStatus fails { FsError } {
+        std.sync.Shared.with_mutex<MockState, PollStatus>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            if request_code <= 0 {
+                fail FsError.new(.InvalidRequestCode, request_code)
+            }
+            for i in 0..st.requests.len() {
+                if st.requests[i].request_code == request_code {
+                    if st.requests[i].completed {
+                        return st.requests[i].outcome.to_poll()
+                    }
+                    if st.requests[i].remaining_polls > 0 {
+                        st.requests[i].remaining_polls -= 1
+                        return .Pending
+                    }
+                    let outcome = st.requests[i].outcome
+                    let perm = st.requests[i].permission
+                    st.requests[i].completed = true
+                    set_status(mut st.statuses, perm, outcome)
+                    return outcome.to_poll()
+                }
+            }
+            fail FsError.new(.InvalidRequestCode, request_code)
+        }
+    }
+
+    fn open_document_picker(request_code: i32) fails { FsError } {
+        std.sync.Shared.with_mutex<MockState, ()>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            if request_code <= 0 {
+                fail FsError.new(.InvalidRequestCode, request_code)
+            }
+            for req in st.doc_requests {
+                if req.request_code == request_code && !req.completed {
+                    fail FsError.new(.AlreadyPending, request_code)
+                }
+            }
+            let (outcome, polls_until_ready) = next_document_outcome(mut st)
+            st.doc_requests.push(PendingDocEntry {
+                request_code,
+                remaining_polls: polls_until_ready,
+                outcome,
+                completed: false,
+                consumed: false,
+            })
+        }
+    }
+
+    fn open_document_picker_mime(request_code: i32, mime_type: str) fails { FsError } {
+        let _ = mime_type
+        std.sync.Shared.with_mutex<MockState, ()>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            if request_code <= 0 {
+                fail FsError.new(.InvalidRequestCode, request_code)
+            }
+            for req in st.doc_requests {
+                if req.request_code == request_code && !req.completed {
+                    fail FsError.new(.AlreadyPending, request_code)
+                }
+            }
+            let (outcome, polls_until_ready) = next_document_outcome(mut st)
+            st.doc_requests.push(PendingDocEntry {
+                request_code,
+                remaining_polls: polls_until_ready,
+                outcome,
+                completed: false,
+                consumed: false,
+            })
+        }
+    }
+
+    fn poll_document(request_code: i32) -> DocumentPoll fails { FsError } {
+        let code: i32 = std.sync.Shared.with_mutex<MockState, i32>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            if request_code <= 0 {
+                fail FsError.new(.InvalidRequestCode, request_code)
+            }
+            for i in 0..st.doc_requests.len() {
+                if st.doc_requests[i].request_code == request_code {
+                    if st.doc_requests[i].consumed {
+                        fail FsError.new(.DocumentConsumed, -12)
+                    }
+                    if st.doc_requests[i].remaining_polls > 0 {
+                        st.doc_requests[i].remaining_polls -= 1
+                        return -10
+                    }
+                    st.doc_requests[i].completed = true
+                    match st.doc_requests[i].outcome {
+                        .Cancelled => return -11
+                        .Fd(raw) => {
+                            st.doc_requests[i].consumed = true
+                            return raw
+                        }
+                    }
+                }
+            }
+            fail FsError.new(.InvalidRequestCode, request_code)
+        }
+        document_poll_from_abi(code)?
+    }
+
+    fn open_folder_picker(request_code: i32) fails { FsError } {
+        std.sync.Shared.with_mutex<MockState, ()>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            if request_code <= 0 {
+                fail FsError.new(.InvalidRequestCode, request_code)
+            }
+            for req in st.tree_requests {
+                if req.request_code == request_code && !req.completed {
+                    fail FsError.new(.AlreadyPending, request_code)
+                }
+            }
+            let (outcome, polls_until_ready) = next_tree_outcome(mut st)
+            st.tree_requests.push(PendingTreeEntry {
+                request_code,
+                remaining_polls: polls_until_ready,
+                outcome,
+                completed: false,
+                consumed: false,
+            })
+        }
+    }
+
+    fn poll_tree(request_code: i32) -> TreePoll fails { FsError } {
+        std.sync.Shared.with_mutex<MockState, TreePoll>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            if request_code <= 0 {
+                fail FsError.new(.InvalidRequestCode, request_code)
+            }
+            for i in 0..st.tree_requests.len() {
+                if st.tree_requests[i].request_code == request_code {
+                    if st.tree_requests[i].consumed {
+                        fail FsError.new(.DocumentConsumed, -12)
+                    }
+                    if st.tree_requests[i].remaining_polls > 0 {
+                        st.tree_requests[i].remaining_polls -= 1
+                        return .Pending
+                    }
+                    st.tree_requests[i].completed = true
+                    match st.tree_requests[i].outcome {
+                        .Cancelled => return .Cancelled
+                        .Uri(uri) => {
+                            st.tree_requests[i].consumed = true
+                            return .Ready(uri.clone())
+                        }
+                    }
+                }
+            }
+            fail FsError.new(.InvalidRequestCode, request_code)
+        }
+    }
+
+    fn list_tree(tree_uri: str, folder_uri: str) -> Vec<TreeEntry> fails { FsError } {
+        std.sync.Shared.with_mutex<MockState, Vec<TreeEntry>>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            for folder in st.tree_folders {
+                if folder.tree_uri == tree_uri && folder.folder_uri == folder_uri {
+                    return folder.entries.clone()
+                }
+            }
+            []
+        }
+    }
+
+    fn open_tree_document(doc_uri: str) -> DocumentFd fails { FsError } {
+        let raw: i32 = std.sync.Shared.with_mutex<MockState, i32>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            for entry in st.tree_files {
+                if entry.doc_uri == doc_uri {
+                    return entry.fd
+                }
+            }
+            fail FsError.new(.PlatformError, -5)
+        }
+        DocumentFd.from_raw(raw)?
+    }
+
+    fn document_size(fd: DocumentFd) -> u64 fails { FsError } {
+        let raw = fd.raw()
+        std.sync.Shared.with_mutex<MockState, u64>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            for prev in st.closed_fds {
+                if prev == raw {
+                    fail FsError.new(.PlatformError, raw)
+                }
+            }
+            for doc in st.document_contents {
+                if doc.fd == raw {
+                    return doc.data.len()
+                }
+            }
+            fail FsError.new(.PlatformError, raw)
+        }
+    }
+
+    fn document_read_at(fd: DocumentFd, offset: u64, mut buf: [u8]) -> u64 fails { FsError } {
+        let raw = fd.raw()
+        std.sync.Shared.with_mutex<MockState, u64>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            for prev in st.closed_fds {
+                if prev == raw {
+                    fail FsError.new(.PlatformError, raw)
+                }
+            }
+            for doc in st.document_contents {
+                if doc.fd == raw {
+                    let len = doc.data.len()
+                    if offset >= len {
+                        return 0
+                    }
+                    let avail = len - offset
+                    let count = if buf.len() < avail { buf.len() } else { avail }
+                    for i in 0..count {
+                        buf[i] = doc.data[offset + i]
+                    }
+                    return count
+                }
+            }
+            fail FsError.new(.PlatformError, raw)
+        }
+    }
+
+    fn close_document(move fd: DocumentFd) fails { FsError } {
+        let raw = DocumentFd.into_raw(move fd)
+        std.sync.Shared.with_mutex<MockState, ()>(state) { mut st =>
+            if !st.initialized {
+                fail FsError.new(.NotInitialized, -1)
+            }
+            if raw < 0 {
+                fail FsError.new(.PlatformError, raw)
+            }
+            for prev in st.closed_fds {
+                if prev == raw {
+                    fail FsError.new(.PlatformError, raw)
+                }
+            }
+            st.closed_fds.push(raw)
+        }
+    }
+}

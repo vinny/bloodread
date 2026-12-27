@@ -1,0 +1,151 @@
+namespace blood_android_fs
+
+/// Initializes the native Android JNI bridge with an ANativeActivity pointer.
+/// Call once during Activity startup before providing AndroidFs.Live.
+pub fn init_native(activity: Option<std.ffi.Ptr<u8>>) needs { NativeFsBridge } fails { FsError } {
+    let rc = NativeFsBridge.init(activity)
+    if rc != 0 {
+        fail error_from_abi(rc)
+    }
+}
+
+/// Releases cached JNI global references held by the native bridge.
+pub fn shutdown_native() needs { NativeFsBridge } {
+    NativeFsBridge.shutdown()
+}
+
+/// Live AndroidFs layer backed by the C/JNI shim in native/android_fs_bridge.c.
+pub layer AndroidFs.Live: AndroidFs needs { NativeFsBridge } {
+    fn check_permission(permission: Permission) -> PermissionStatus fails { FsError } {
+        let code = NativeFsBridge.check_permission(permission.id())
+        status_from_abi(code)?
+    }
+
+    fn request_permission(permission: Permission, request_code: i32) fails { FsError } {
+        let rc = NativeFsBridge.request_permission(permission.id(), request_code)
+        if rc != 0 {
+            fail error_from_abi(rc)
+        }
+    }
+
+    fn poll_result(request_code: i32) -> PollStatus fails { FsError } {
+        let code = NativeFsBridge.poll_result(request_code)
+        poll_from_abi(code)?
+    }
+
+    fn open_document_picker(request_code: i32) fails { FsError } {
+        let rc = NativeFsBridge.open_document_picker(request_code)
+        if rc != 0 {
+            fail error_from_abi(rc)
+        }
+    }
+
+    fn open_document_picker_mime(request_code: i32, mime_type: str) fails { FsError } {
+        let rc = provide { std.mem.Arena } {
+            let c_mime = try {
+                std.ffi.CStr.from_str(mime_type)?
+            } catch {
+                std.Malformed { .. } => fail FsError.new(.InvalidPermission, -2)
+            }
+            NativeFsBridge.open_document_picker_mime(request_code, c_mime)
+        }
+        if rc != 0 {
+            fail error_from_abi(rc)
+        }
+    }
+
+    fn poll_document(request_code: i32) -> DocumentPoll fails { FsError } {
+        let code = NativeFsBridge.poll_document(request_code)
+        document_poll_from_abi(code)?
+    }
+
+    fn open_folder_picker(request_code: i32) fails { FsError } {
+        let rc = NativeFsBridge.open_folder_picker(request_code)
+        if rc != 0 {
+            fail error_from_abi(rc)
+        }
+    }
+
+    fn poll_tree(request_code: i32) -> TreePoll fails { FsError } {
+        let buf: Vec<u8> = Vec.filled<u8>(1024, 0)
+        let n = NativeFsBridge.poll_tree(request_code, mut buf)
+        if n < 0 {
+            if n == -10 { return .Pending }
+            if n == -11 { return .Cancelled }
+            fail error_from_abi(n)
+        }
+        let len = n.to_u64()
+        let text = try {
+            std.text.from_utf8_slice(buf.view_of()[0..len])?
+        } catch {
+            std.Malformed { .. } => fail FsError.new(.PlatformError, -5)
+        }
+        .Ready(text)
+    }
+
+    fn list_tree(tree_uri: str, folder_uri: str) -> Vec<TreeEntry> fails { FsError } {
+        let buf: Vec<u8> = Vec.filled<u8>(65536, 0)
+        let n = provide { std.mem.Arena } {
+            let c_tree = try {
+                std.ffi.CStr.from_str(tree_uri)?
+            } catch {
+                std.Malformed { .. } => fail FsError.new(.InvalidPermission, -2)
+            }
+            let c_folder = try {
+                std.ffi.CStr.from_str(folder_uri)?
+            } catch {
+                std.Malformed { .. } => fail FsError.new(.InvalidPermission, -2)
+            }
+            NativeFsBridge.list_tree(c_tree, c_folder, mut buf)
+        }
+        if n < 0 {
+            fail error_from_abi(n)
+        }
+        let len = n.to_u64()
+        let tsv = try {
+            std.text.from_utf8_slice(buf.view_of()[0..len])?
+        } catch {
+            std.Malformed { .. } => fail FsError.new(.PlatformError, -5)
+        }
+        parse_tree_entries(tsv)
+    }
+
+    fn open_tree_document(doc_uri: str) -> DocumentFd fails { FsError } {
+        let fd = provide { std.mem.Arena } {
+            let c_doc = try {
+                std.ffi.CStr.from_str(doc_uri)?
+            } catch {
+                std.Malformed { .. } => fail FsError.new(.InvalidPermission, -2)
+            }
+            NativeFsBridge.open_tree_document(c_doc)
+        }
+        if fd < 0 {
+            fail error_from_abi(fd)
+        }
+        DocumentFd.from_raw(fd)?
+    }
+
+    fn document_size(fd: DocumentFd) -> u64 fails { FsError } {
+        let size = NativeFsBridge.document_size(fd.raw())
+        if size < 0 {
+            fail error_from_abi(size.to_i32())
+        }
+        size.to_u64()
+    }
+
+    fn document_read_at(fd: DocumentFd, offset: u64, mut buf: [u8]) -> u64 fails { FsError } {
+        let n = NativeFsBridge.document_read_at(fd.raw(), offset, mut buf)
+        if n < 0 {
+            fail error_from_abi(n.to_i32())
+        }
+        n.to_u64()
+    }
+
+    fn close_document(move fd: DocumentFd) fails { FsError } {
+        let raw = DocumentFd.into_raw(move fd)
+        let rc = NativeFsBridge.close_fd(raw)
+        if rc != 0 {
+            fail error_from_abi(rc)
+        }
+    }
+}

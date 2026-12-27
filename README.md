@@ -1,0 +1,45 @@
+# BloodRead
+
+Lightweight Android reader for manga, comics, PDFs, EPUBs, and compressed comic archives (`CBZ/ZIP`, `CBR/RAR`, `CB7/7Z`) built with [Blood](https://github.com/anomalyco/blood) and [blood-android-fs](https://github.com/vinny/blood-android-fs).
+
+## What it aims to do
+
+- Read straight from user-granted folders via Android's Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) without scanning the whole device.
+- Keep your real folder hierarchy intact instead of flattening or duplicating files.
+- Open archives without extracting entire books to disk.
+- Keep the interface quiet so covers and pages stay in focus: Light (warm paper), Dark (graphite), and OLED (true black) themes with a muted crimson accent.
+
+## Supported formats
+
+| Format | Status | Engine |
+| :--- | :--- | :--- |
+| `CBZ` / `ZIP` + `ComicInfo.xml` | In progress | `pkg/zip`, `pkg/xml`, `pkg/image` |
+| `PDF` | Planned | `pkg/pdf` (metadata/text) + native rasterizer |
+| `EPUB` | Planned | `pkg/zip`, `pkg/xml`, `pkg/html` |
+| `CBR` / `RAR`, `CB7` / `7Z` | Planned | Streaming native decoders |
+
+## Layout
+
+- `src/theme/tokens.blood` — color palettes (`Light`, `Dark`, `OLED`), typography, spacing, and radii tokens
+- `src/app/` — app state, routes, reading settings, and message update logic
+- `src/library/` — book models, `blood-android-fs` adapter, and JSON store
+- `src/reader/` — unified reader interface, `CBZ/ZIP`, `ComicInfo.xml`, and `PDF` metadata helpers
+- `src/screens/` — `Library`, `Folders`, `Reader`, and `Quick Settings` views
+- `tests/` — host-side unit and `AndroidFs.Mock` integration tests
+
+## Requirements
+
+- **Blood `v0.0.25`** (pre-alpha; no backwards compatibility guarantee before `1.0`)
+- **`blood-android-fs` `v0.2.0`** checked out next to this repo (`../blood-android-fs`)
+- **For Android builds:** Android NDK (`arm64-v8a`) and SDK build-tools
+
+## Checks and tests
+
+```sh
+blood check
+blood test
+```
+
+## License
+
+MIT

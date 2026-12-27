@@ -1,0 +1,21 @@
+namespace blood_android_fs
+
+/// Low-level C ABI bindings for native/android_fs_bridge.c.
+/// Contains no business logic and uses no std.Unsafe.
+extern service NativeFsBridge {
+    fn init(native_activity_ptr: Option<std.ffi.Ptr<u8>>) -> i32 = "blood_fs_init"
+    fn shutdown() = "blood_fs_shutdown"
+    fn check_permission(permission_id: i32) -> i32 = "blood_fs_check_permission"
+    fn request_permission(permission_id: i32, request_code: i32) -> i32 = "blood_fs_request_permission"
+    fn poll_result(request_code: i32) -> i32 = "blood_fs_poll_result"
+    fn open_document_picker(request_code: i32) -> i32 = "blood_fs_open_document_picker"
+    fn open_document_picker_mime(request_code: i32, mime_type: std.ffi.CStr) -> i32 = "blood_fs_open_document_picker_mime"
+    fn poll_document(request_code: i32) -> i32 = "blood_fs_poll_document"
+    fn open_folder_picker(request_code: i32) -> i32 = "blood_fs_open_folder_picker"
+    fn poll_tree(request_code: i32, mut out_uri: [u8]) -> i32 = "blood_fs_poll_tree"
+    fn list_tree(tree_uri: std.ffi.CStr, folder_uri: std.ffi.CStr, mut out_buf: [u8]) -> i32 = "blood_fs_list_tree"
+    fn open_tree_document(doc_uri: std.ffi.CStr) -> i32 = "blood_fs_open_tree_document"
+    fn document_size(fd: i32) -> i64 = "blood_fs_document_size"
+    fn document_read_at(fd: i32, offset: u64, mut buf: [u8]) -> i64 = "blood_fs_document_read_at"
+    fn close_fd(fd: i32) -> i32 = "blood_fs_close_fd"
+}

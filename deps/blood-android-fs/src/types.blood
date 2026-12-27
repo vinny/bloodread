@@ -1,0 +1,269 @@
+namespace blood_android_fs
+
+/// Logical Android file permission identifiers mapped to the C ABI contract.
+@derive(Copy, Eq, Hash, Show)
+pub enum Permission {
+    /// READ_MEDIA_IMAGES on API 33+, falling back to READ_EXTERNAL_STORAGE on API <= 32.
+    ReadMediaImages
+    /// Legacy READ_EXTERNAL_STORAGE permission.
+    ReadExternalStorage
+    /// Legacy WRITE_EXTERNAL_STORAGE permission (API <= 28).
+    WriteExternalStorage
+    /// Storage Access Framework document picker (no broad storage permission).
+    SafOpenDocument
+}
+
+/// Returns the stable C ABI integer ID for a permission.
+pub fn Permission.id(p: Permission) -> i32 {
+    match p {
+        .ReadMediaImages => 1
+        .ReadExternalStorage => 2
+        .WriteExternalStorage => 3
+        .SafOpenDocument => 10
+    }
+}
+
+/// Decodes a C ABI integer ID into a permission.
+pub fn Permission.from_id(id: i32) -> Option<Permission> {
+    match id {
+        1 => .Some(.ReadMediaImages)
+        2 => .Some(.ReadExternalStorage)
+        3 => .Some(.WriteExternalStorage)
+        10 => .Some(.SafOpenDocument)
+        _ => .None
+    }
+}
+
+/// Result of checking a permission synchronously.
+@derive(Copy, Eq, Show)
+pub enum PermissionStatus {
+    Granted
+    Denied
+    PermanentlyDenied
+}
+
+/// Returns the stable C ABI integer code for a permission status.
+pub fn PermissionStatus.code(s: PermissionStatus) -> i32 {
+    match s {
+        .Granted => 0
+        .Denied => 1
+        .PermanentlyDenied => 2
+    }
+}
+
+/// Returns true when the permission is currently granted.
+pub fn PermissionStatus.is_granted(s: PermissionStatus) -> bool {
+    match s {
+        .Granted => true
+        .Denied => false
+        .PermanentlyDenied => false
+    }
+}
+
+/// Result of polling an asynchronous permission request.
+@derive(Copy, Eq, Show)
+pub enum PollStatus {
+    Granted
+    Denied
+    PermanentlyDenied
+    Pending
+}
+
+/// Returns the stable C ABI integer code for a poll status.
+pub fn PollStatus.code(s: PollStatus) -> i32 {
+    match s {
+        .Granted => 0
+        .Denied => 1
+        .PermanentlyDenied => 2
+        .Pending => 3
+    }
+}
+
+/// Returns true when the request has reached a final state.
+pub fn PollStatus.is_terminal(s: PollStatus) -> bool {
+    match s {
+        .Pending => false
+        .Granted => true
+        .Denied => true
+        .PermanentlyDenied => true
+    }
+}
+
+/// Converts a final permission status into a poll status.
+pub fn PermissionStatus.to_poll(s: PermissionStatus) -> PollStatus {
+    match s {
+        .Granted => .Granted
+        .Denied => .Denied
+        .PermanentlyDenied => .PermanentlyDenied
+    }
+}
+
+/// Categories of errors returned by AndroidFs operations.
+@derive(Copy, Eq, Show)
+pub enum FsErrorKind {
+    NotInitialized
+    InvalidPermission
+    InvalidRequestCode
+    AlreadyPending
+    PlatformError
+    DocumentConsumed
+    UnknownCode
+}
+
+/// Error value returned by AndroidFs operations.
+@derive(Copy, Eq, Show)
+pub struct FsError {
+    pub kind: FsErrorKind
+    pub code: i32
+}
+
+/// Constructs an FsError with a specific kind and raw ABI code.
+pub fn FsError.new(kind: FsErrorKind, code: i32) -> FsError {
+    FsError { kind, code }
+}
+
+/// Linear handle owning an Android SAF document file descriptor.
+/// Must be consumed once via close_document or DocumentFd.into_raw.
+pub linear struct DocumentFd {
+    priv raw: i32
+}
+
+/// Wraps a non-negative raw descriptor into a linear DocumentFd.
+pub fn DocumentFd.from_raw(raw: i32) -> DocumentFd fails { FsError } {
+    if raw < 0 {
+        fail FsError.new(.PlatformError, raw)
+    }
+    DocumentFd { raw }
+}
+
+/// Borrows the underlying raw descriptor number without consuming ownership.
+pub fn DocumentFd.raw(fd: DocumentFd) -> i32 {
+    fd.raw
+}
+
+/// Consumes the linear handle and returns the raw descriptor number.
+pub fn DocumentFd.into_raw(move fd: DocumentFd) -> i32 {
+    let DocumentFd { raw } = fd
+    raw
+}
+
+/// Result of polling an asynchronous SAF document picker request.
+pub linear enum DocumentPoll {
+    Pending
+    Cancelled
+    Ready(DocumentFd)
+}
+
+/// Common MIME filters for ACTION_OPEN_DOCUMENT.
+@derive(Copy, Eq, Show)
+pub enum MimeFilter {
+    Any
+    Image
+    Pdf
+    Epub
+    Text
+}
+
+/// Returns the MIME type string for a MimeFilter variant.
+pub fn MimeFilter.as_str(m: MimeFilter) -> str {
+    match m {
+        .Any => "*/*"
+        .Image => "image/*"
+        .Pdf => "application/pdf"
+        .Epub => "application/epub+zip"
+        .Text => "text/*"
+    }
+}
+
+/// Result of polling an asynchronous SAF folder picker request.
+pub enum TreePoll {
+    Pending
+    Cancelled
+    Ready(str)
+}
+
+/// Single directory or file entry returned when listing a granted SAF tree.
+@derive(Eq, Show)
+pub struct TreeEntry {
+    pub is_dir: bool
+    pub size: u64
+    pub mime_type: str
+    pub uri: str
+    pub name: str
+}
+
+/// Parses newline-delimited TSV entries produced by blood_fs_list_tree:
+/// is_dir\tsize\tmime_type\tdocument_uri\tdisplay_name\n
+pub fn parse_tree_entries(tsv: str) -> Vec<TreeEntry> {
+    let entries: Vec<TreeEntry> = []
+    let lines = tsv.lines()
+    for line in lines {
+        if line.is_empty() {
+            continue
+        }
+        let parts = line.split("\t")
+        if parts.len() < 5 {
+            continue
+        }
+        let is_dir = parts[0] == "1"
+        let size = try {
+            std.num.parse_u64(parts[1])?
+        } catch {
+            _ => 0
+        }
+        entries.push(TreeEntry {
+            is_dir,
+            size,
+            mime_type: parts[2].clone(),
+            uri: parts[3].clone(),
+            name: parts[4].clone(),
+        })
+    }
+    entries
+}
+
+/// Maps a negative C ABI return code into an FsError.
+pub fn error_from_abi(code: i32) -> FsError {
+    match code {
+        -1 => FsError.new(.NotInitialized, code)
+        -2 => FsError.new(.InvalidPermission, code)
+        -3 => FsError.new(.InvalidRequestCode, code)
+        -4 => FsError.new(.AlreadyPending, code)
+        -5 => FsError.new(.PlatformError, code)
+        -12 => FsError.new(.DocumentConsumed, code)
+        _ => FsError.new(.UnknownCode, code)
+    }
+}
+
+/// Translates a check_permission C ABI return value into PermissionStatus.
+pub fn status_from_abi(code: i32) -> PermissionStatus fails { FsError } {
+    match code {
+        0 => .Granted
+        1 => .Denied
+        2 => .PermanentlyDenied
+        _ => fail error_from_abi(code)
+    }
+}
+
+/// Translates a poll_result C ABI return value into PollStatus.
+pub fn poll_from_abi(code: i32) -> PollStatus fails { FsError } {
+    match code {
+        0 => .Granted
+        1 => .Denied
+        2 => .PermanentlyDenied
+        3 => .Pending
+        _ => fail error_from_abi(code)
+    }
+}
+
+/// Translates a poll_document C ABI return value into a linear DocumentPoll.
+pub fn document_poll_from_abi(code: i32) -> DocumentPoll fails { FsError } {
+    if code >= 0 {
+        return .Ready(DocumentFd.from_raw(code)?)
+    }
+    match code {
+        -10 => .Pending
+        -11 => .Cancelled
+        _ => fail error_from_abi(code)
+    }
+}

@@ -1,0 +1,30 @@
+/// Android runtime file permissions and SAF package for Blood.
+Package {
+    name: "blood_android_fs"
+    version: "0.2.0"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "blood_fs_init",
+            "blood_fs_shutdown",
+            "blood_fs_check_permission",
+            "blood_fs_request_permission",
+            "blood_fs_poll_result",
+            "blood_fs_open_document_picker",
+            "blood_fs_open_document_picker_mime",
+            "blood_fs_poll_document",
+            "blood_fs_open_folder_picker",
+            "blood_fs_poll_tree",
+            "blood_fs_list_tree",
+            "blood_fs_open_tree_document",
+            "blood_fs_document_size",
+            "blood_fs_document_read_at",
+            "blood_fs_close_fd",
+        ]
+        common: Link {
+            c_sources: ["native/android_fs_bridge.c"]
+            include_dirs: ["native"]
+            c_flags: ["-std=c11"]
+        }
+    }
+}
