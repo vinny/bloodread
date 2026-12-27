@@ -1,0 +1,56 @@
+namespace bloodread
+
+test "theme modes expose English labels" {
+    assert ThemeMode.Light.label() == "Light"
+    assert ThemeMode.Dark.label() == "Dark"
+    assert ThemeMode.Oled.label() == "OLED"
+}
+
+test "palettes match design system tokens" {
+    let light = palette_for(.Light)
+    assert light.bg_canvas.rgb == 0xF7F5F0
+    assert light.bg_surface.rgb == 0xFFFFFF
+    assert light.bg_elevated.rgb == 0xF0EDE6
+    assert light.accent_primary.rgb == 0x9B2C2C
+    assert light.reader_bg.rgb == 0x111113
+
+    let dark = palette_for(.Dark)
+    assert dark.bg_canvas.rgb == 0x121315
+    assert dark.accent_primary.rgb == 0xD14B4B
+    assert dark.reader_bg.rgb == 0x0D0E10
+
+    let oled = palette_for(.Oled)
+    assert oled.bg_canvas.rgb == 0x000000
+    assert oled.accent_primary.rgb == 0xC84343
+    assert oled.reader_bg.rgb == 0x000000
+}
+
+test "color token channels extract RGB" {
+    let c = ColorToken.hex(0x9B2C2C)
+    assert c.r() == 0x9B
+    assert c.g() == 0x2C
+    assert c.b() == 0x2C
+}
+
+test "spacing radii and type scale match spec" {
+    let sp = spacing()
+    assert sp.s1 == 4.0
+    assert sp.s2 == 8.0
+    assert sp.s3 == 12.0
+    assert sp.s4 == 16.0
+    assert sp.s6 == 24.0
+    assert sp.s8 == 32.0
+
+    let r = radii()
+    assert r.cover == 6.0
+    assert r.control == 8.0
+    assert r.sheet == 16.0
+
+    let ts = type_scale()
+    assert ts.display.size_sp == 22 && ts.display.line_height_sp == 28
+    assert ts.title.size_sp == 16 && ts.title.line_height_sp == 22
+    assert ts.body.size_sp == 14 && ts.body.line_height_sp == 20
+    assert ts.cover_title.size_sp == 13 && ts.cover_title.line_height_sp == 17
+    assert ts.meta.size_sp == 11 && ts.meta.line_height_sp == 14
+    assert MIN_TOUCH_TARGET_DP == 48.0
+}

@@ -1,0 +1,181 @@
+namespace bloodread
+
+/// Color theme modes supported by BloodRead.
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Light
+    Dark
+    Oled
+}
+
+/// Returns the user-facing English label for a theme mode.
+pub fn ThemeMode.label(mode: ThemeMode) -> str {
+    match mode {
+        .Light => "Light"
+        .Dark => "Dark"
+        .Oled => "OLED"
+    }
+}
+
+/// Packed 0xRRGGBB color token.
+@derive(Copy, Eq, Hash, Show)
+pub struct ColorToken {
+    pub rgb: u32
+}
+
+/// Constructs a color token from a 24-bit RGB hex value.
+pub fn ColorToken.hex(rgb: u32) -> ColorToken {
+    ColorToken { rgb }
+}
+
+/// Returns the red channel (0..=255).
+pub fn ColorToken.r(c: ColorToken) -> u8 {
+    ((c.rgb >> 16) & 0xFF).to_u8()
+}
+
+/// Returns the green channel (0..=255).
+pub fn ColorToken.g(c: ColorToken) -> u8 {
+    ((c.rgb >> 8) & 0xFF).to_u8()
+}
+
+/// Returns the blue channel (0..=255).
+pub fn ColorToken.b(c: ColorToken) -> u8 {
+    (c.rgb & 0xFF).to_u8()
+}
+
+/// Complete color palette for one theme mode.
+@derive(Copy, Eq, Show)
+pub struct Palette {
+    pub bg_canvas: ColorToken
+    pub bg_surface: ColorToken
+    pub bg_elevated: ColorToken
+    pub text_primary: ColorToken
+    pub text_secondary: ColorToken
+    pub text_muted: ColorToken
+    pub border_subtle: ColorToken
+    pub accent_primary: ColorToken
+    pub accent_soft: ColorToken
+    pub reader_bg: ColorToken
+}
+
+/// Returns the locked color palette for the selected theme mode.
+pub fn palette_for(mode: ThemeMode) -> Palette {
+    match mode {
+        .Light => Palette {
+            bg_canvas: ColorToken.hex(0xF7F5F0),
+            bg_surface: ColorToken.hex(0xFFFFFF),
+            bg_elevated: ColorToken.hex(0xF0EDE6),
+            text_primary: ColorToken.hex(0x18181B),
+            text_secondary: ColorToken.hex(0x5F6268),
+            text_muted: ColorToken.hex(0x8A8D93),
+            border_subtle: ColorToken.hex(0xE4E0D8),
+            accent_primary: ColorToken.hex(0x9B2C2C),
+            accent_soft: ColorToken.hex(0xF7EAEA),
+            reader_bg: ColorToken.hex(0x111113),
+        }
+        .Dark => Palette {
+            bg_canvas: ColorToken.hex(0x121315),
+            bg_surface: ColorToken.hex(0x1A1C1F),
+            bg_elevated: ColorToken.hex(0x24272B),
+            text_primary: ColorToken.hex(0xF2F2F3),
+            text_secondary: ColorToken.hex(0xA1A4AA),
+            text_muted: ColorToken.hex(0x6E7178),
+            border_subtle: ColorToken.hex(0x2A2D32),
+            accent_primary: ColorToken.hex(0xD14B4B),
+            accent_soft: ColorToken.hex(0x2D1B1B),
+            reader_bg: ColorToken.hex(0x0D0E10),
+        }
+        .Oled => Palette {
+            bg_canvas: ColorToken.hex(0x000000),
+            bg_surface: ColorToken.hex(0x0A0A0C),
+            bg_elevated: ColorToken.hex(0x141418),
+            text_primary: ColorToken.hex(0xE8E8EA),
+            text_secondary: ColorToken.hex(0x8E9196),
+            text_muted: ColorToken.hex(0x5E6166),
+            border_subtle: ColorToken.hex(0x1C1C20),
+            accent_primary: ColorToken.hex(0xC84343),
+            accent_soft: ColorToken.hex(0x221212),
+            reader_bg: ColorToken.hex(0x000000),
+        }
+    }
+}
+
+/// Typography token (size in sp, font weight, line height in sp).
+@derive(Copy, Eq, Show)
+pub struct TypeToken {
+    pub size_sp: u32
+    pub weight: u32
+    pub line_height_sp: u32
+}
+
+/// Locked typography scale for BloodRead.
+@derive(Copy, Eq, Show)
+pub struct TypeScale {
+    pub display: TypeToken
+    pub title: TypeToken
+    pub body: TypeToken
+    pub cover_title: TypeToken
+    pub meta: TypeToken
+}
+
+/// Returns the default typography scale.
+pub fn type_scale() -> TypeScale {
+    TypeScale {
+        display: TypeToken { size_sp: 22, weight: 600, line_height_sp: 28 },
+        title: TypeToken { size_sp: 16, weight: 600, line_height_sp: 22 },
+        body: TypeToken { size_sp: 14, weight: 400, line_height_sp: 20 },
+        cover_title: TypeToken { size_sp: 13, weight: 500, line_height_sp: 17 },
+        meta: TypeToken { size_sp: 11, weight: 500, line_height_sp: 14 },
+    }
+}
+
+/// Locked spacing scale based on a 4dp grid.
+@derive(Copy, Eq, Show)
+pub struct Spacing {
+    pub s1: f32
+    pub s2: f32
+    pub s3: f32
+    pub s4: f32
+    pub s6: f32
+    pub s8: f32
+}
+
+/// Returns the 4dp base spacing scale.
+pub fn spacing() -> Spacing {
+    Spacing {
+        s1: 4.0,
+        s2: 8.0,
+        s3: 12.0,
+        s4: 16.0,
+        s6: 24.0,
+        s8: 32.0,
+    }
+}
+
+/// Locked corner radius tokens in dp.
+@derive(Copy, Eq, Show)
+pub struct Radii {
+    pub cover: f32
+    pub control: f32
+    pub sheet: f32
+}
+
+/// Returns the border radius scale.
+pub fn radii() -> Radii {
+    Radii {
+        cover: 6.0,
+        control: 8.0,
+        sheet: 16.0,
+    }
+}
+
+/// Layout and accessibility constants derived from the design spec.
+pub const MIN_TOUCH_TARGET_DP: f32 = 48.0
+pub const COVER_ASPECT_RATIO: f32 = 0.6666667
+pub const GRID_COLS_PORTRAIT: u32 = 3
+pub const GRID_COLS_TABLET_MIN: u32 = 5
+pub const GRID_COLS_TABLET_MAX: u32 = 6
+pub const CONTINUE_PROGRESS_HEIGHT_DP: f32 = 3.0
+pub const COVER_PROGRESS_HEIGHT_DP: f32 = 2.0
+pub const READER_SPINNER_DELAY_MS: u64 = 250
+pub const NARROW_SCREEN_DP: f32 = 360.0
