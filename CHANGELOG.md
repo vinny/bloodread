@@ -20,3 +20,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Host-side unit and `AndroidFs.Mock` test suites (`tests/`).
 - Dedicated `android_app/` workspace member (`bloodread_android`) linking the `ui.android` C23 Vulkan host, `BloodView`, and pure-Blood design token exports into a single `arm64-v8a` `cdylib`.
 - Verified first signed debug APK (`dist/bloodread.apk`, 393,694 B; stripped `libbloodread.so`: 301,936 B) on a physical **moto g85 5G** (Android 16, `arm64-v8a`, cold start `429 ms`, live `Light` → `Dark` → `OLED` touch transitions).
+- Live SAF folder browsing (`listTreeEntries` via JNI) with breadcrumb navigation, scroll support, subfolder drill-down, `< Back`, `Change`, and filtering for `CBZ`/`CBR`/`CB7`/`PDF`/`EPUB` files on device (`401,886 B` APK).
