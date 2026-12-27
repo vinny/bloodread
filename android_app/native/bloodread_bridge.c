@@ -13,7 +13,7 @@
 #define TAG "BloodRead"
 
 /* External event codes posted by BloodReadActivity.java via BloodView.postEvent. */
-#define BLOODREAD_EV_EXTERNAL        256u
+#define BLOODREAD_EV_EXTERNAL        265u
 #define BLOODREAD_EV_FOLDER_GRANTED  1001
 #define BLOODREAD_EV_FOLDER_CANCELLED 1002
 
