@@ -3,27 +3,53 @@ package com.vinny.bloodread;
 import android.app.Activity;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import org.bloodlang.ui.BloodView;
 
 /**
- * Main Android Activity hosting BloodView and forwarding Storage Access Framework
- * (ACTION_OPEN_DOCUMENT_TREE) folder grants and directory listings into Blood.
+ * Main Android Activity hosting BloodView, SAF (ACTION_OPEN_DOCUMENT_TREE) folder access,
+ * and native page rendering for PDF (PdfRenderer) and CBZ/ZIP archives.
  */
 public class BloodReadActivity extends Activity {
     public static final int REQ_OPEN_FOLDER = 200;
 
-    // External event codes matched by src/main.blood (ui.android.EV_EXTERNAL).
+    // External event codes matched by bloodread_bridge.c (ui.android.EV_EXTERNAL = 265).
     public static final int EV_FOLDER_GRANTED = 1001;
     public static final int EV_FOLDER_CANCELLED = 1002;
 
     private static final int BLOOD_VIEW_ID = 0x424C5244;
 
     private BloodView bloodView;
+
+    // Active book session (PDF or CBZ/ZIP).
+    private ParcelFileDescriptor activePfd;
+    private PdfRenderer activePdf;
+    private ZipFile activeZip;
+    private File tempZipFile;
+    private List<String> zipPageNames = new ArrayList<>();
+    private int activePageCount = 0;
+    private int lastPageW = 0;
+    private int lastPageH = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -34,6 +60,12 @@ public class BloodReadActivity extends Activity {
         bloodView.setId(BLOOD_VIEW_ID);
         bloodView.setDarkStatusBarIcons(true);
         setContentView(bloodView);
+    }
+
+    @Override
+    protected void onDestroy() {
+        closeBook();
+        super.onDestroy();
     }
 
     /** Launches Android's SAF folder picker without broad storage permissions. */
@@ -105,20 +137,196 @@ public class BloodReadActivity extends Activity {
         }
     }
 
-    /** Opens a read-only file descriptor for a document URI inside a granted SAF tree. */
-    public int openTreeDocument(String docUriStr) {
-        if (docUriStr == null || docUriStr.isEmpty()) {
+    /**
+     * Opens a PDF or CBZ/ZIP document from a granted SAF URI.
+     * Returns page count (> 0) on success, or negative error code:
+     *   -1 = invalid/corrupted, -2 = password-protected, -3 = unsupported format.
+     */
+    public int openBook(String docUriStr, String formatTag) {
+        closeBook();
+        if (docUriStr == null || docUriStr.isEmpty() || formatTag == null) {
             return -1;
+        }
+        Uri uri = Uri.parse(docUriStr);
+        try {
+            if ("PDF".equals(formatTag)) {
+                ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+                if (pfd == null) {
+                    return -1;
+                }
+                activePfd = pfd;
+                try {
+                    activePdf = new PdfRenderer(activePfd);
+                } catch (SecurityException se) {
+                    closeBook();
+                    return -2;
+                }
+                activePageCount = activePdf.getPageCount();
+                return activePageCount > 0 ? activePageCount : -1;
+            }
+
+            if ("CBZ".equals(formatTag)) {
+                File tmp = File.createTempFile("bloodread_active_", ".cbz", getCacheDir());
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) {
+                        tmp.delete();
+                        return -1;
+                    }
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                tempZipFile = tmp;
+                activeZip = new ZipFile(tmp);
+                zipPageNames.clear();
+                Enumeration<? extends ZipEntry> entries = activeZip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry e = entries.nextElement();
+                    if (!e.isDirectory() && isImageName(e.getName())) {
+                        zipPageNames.add(e.getName());
+                    }
+                }
+                Collections.sort(zipPageNames, String.CASE_INSENSITIVE_ORDER);
+                activePageCount = zipPageNames.size();
+                return activePageCount > 0 ? activePageCount : -1;
+            }
+
+            return -3;
+        } catch (Exception e) {
+            closeBook();
+            return -1;
+        }
+    }
+
+    /** Renders a 0-based page to tightly packed straight RGBA8 within maxW x maxH. */
+    public byte[] renderBookPage(int pageIndex, int maxW, int maxH) {
+        if (pageIndex < 0 || pageIndex >= activePageCount || maxW <= 0 || maxH <= 0) {
+            return null;
         }
         try {
-            ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(Uri.parse(docUriStr), "r");
-            if (pfd == null) {
-                return -1;
+            Bitmap bmp = null;
+            if (activePdf != null) {
+                PdfRenderer.Page page = activePdf.openPage(pageIndex);
+                try {
+                    float scale = Math.min(
+                        (float) maxW / Math.max(1, page.getWidth()),
+                        (float) maxH / Math.max(1, page.getHeight())
+                    );
+                    int w = Math.max(1, Math.round(page.getWidth() * scale));
+                    int h = Math.max(1, Math.round(page.getHeight() * scale));
+                    bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    Canvas canvas = new Canvas(bmp);
+                    canvas.drawColor(Color.WHITE);
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                } finally {
+                    page.close();
+                }
+            } else if (activeZip != null) {
+                ZipEntry entry = activeZip.getEntry(zipPageNames.get(pageIndex));
+                if (entry == null) {
+                    return null;
+                }
+                byte[] raw;
+                try (InputStream in = activeZip.getInputStream(entry)) {
+                    raw = readAllBytes(in);
+                }
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(raw, 0, raw.length, bounds);
+
+                int sample = 1;
+                while ((bounds.outWidth / sample) > maxW * 2 || (bounds.outHeight / sample) > maxH * 2) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                Bitmap decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
+                if (decoded == null) {
+                    return null;
+                }
+                float scale = Math.min(
+                    (float) maxW / Math.max(1, decoded.getWidth()),
+                    (float) maxH / Math.max(1, decoded.getHeight())
+                );
+                if (scale < 1.0f) {
+                    int w = Math.max(1, Math.round(decoded.getWidth() * scale));
+                    int h = Math.max(1, Math.round(decoded.getHeight() * scale));
+                    bmp = Bitmap.createScaledBitmap(decoded, w, h, true);
+                    if (bmp != decoded) {
+                        decoded.recycle();
+                    }
+                } else {
+                    bmp = decoded;
+                }
             }
-            return pfd.detachFd();
+
+            if (bmp == null) {
+                return null;
+            }
+            lastPageW = bmp.getWidth();
+            lastPageH = bmp.getHeight();
+            ByteBuffer bb = ByteBuffer.allocate(bmp.getByteCount());
+            bmp.copyPixelsToBuffer(bb);
+            bmp.recycle();
+            return bb.array();
         } catch (Exception e) {
-            return -1;
+            return null;
         }
+    }
+
+    public int getLastPageWidth() {
+        return lastPageW;
+    }
+
+    public int getLastPageHeight() {
+        return lastPageH;
+    }
+
+    public void closeBook() {
+        activePageCount = 0;
+        lastPageW = 0;
+        lastPageH = 0;
+        zipPageNames.clear();
+        if (activePdf != null) {
+            try { activePdf.close(); } catch (Exception ignored) {}
+            activePdf = null;
+        }
+        if (activePfd != null) {
+            try { activePfd.close(); } catch (Exception ignored) {}
+            activePfd = null;
+        }
+        if (activeZip != null) {
+            try { activeZip.close(); } catch (Exception ignored) {}
+            activeZip = null;
+        }
+        if (tempZipFile != null) {
+            try { tempZipFile.delete(); } catch (Exception ignored) {}
+            tempZipFile = null;
+        }
+    }
+
+    private static byte[] readAllBytes(InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            bos.write(buf, 0, n);
+        }
+        return bos.toByteArray();
+    }
+
+    private static boolean isImageName(String name) {
+        String lower = name.toLowerCase(Locale.US);
+        return lower.endsWith(".jpg")
+            || lower.endsWith(".jpeg")
+            || lower.endsWith(".png")
+            || lower.endsWith(".webp")
+            || lower.endsWith(".gif")
+            || lower.endsWith(".bmp");
     }
 
     @Override
