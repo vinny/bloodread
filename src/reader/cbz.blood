@@ -1,0 +1,100 @@
+namespace bloodread
+
+/// Indexed comic archive backed by Blood's pure-Blood pkg/zip container reader.
+pub struct CbzBook {
+    pub archive: zip.Archive
+    pub page_paths: Vec<str>
+    pub comic_info: ComicInfo
+}
+
+/// Returns true when an archive entry path is a supported image page.
+pub fn is_page_image(path: str) -> bool {
+    let lower = to_ascii_lower_path(path)
+    lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".png")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".gif")
+        || lower.ends_with(".bmp")
+}
+
+/// Returns true when an archive entry path refers to ComicInfo.xml.
+pub fn is_comic_info_path(path: str) -> bool {
+    let lower = to_ascii_lower_path(path)
+    lower == "comicinfo.xml" || lower.ends_with("/comicinfo.xml")
+}
+
+/// Converts ASCII uppercase letters to lowercase for path extension checks.
+fn to_ascii_lower_path(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch >= 65 && ch <= 90 {
+            out.push_byte(ch + 32)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    try {
+        out.to_str()?
+    } catch {
+        _ => s.clone()
+    }
+}
+
+/// Opens a CBZ/ZIP byte slice, indexes sorted image pages, and parses ComicInfo.xml if present.
+pub fn CbzBook.open_bytes(data: [u8]) -> CbzBook fails { ReaderError } {
+    let opts = zip.Options.default()
+    let archive = zip.Archive.from_bytes_with(data, opts) catch {
+        zip.Error.Unsupported { feature: _ } => fail .UnsupportedFormat
+        _ => fail .CorruptedFile
+    }
+
+    let entries = archive.entries()
+    let page_paths: Vec<str> = []
+    let comic_info_path: Option<str> = .None
+
+    for entry in entries {
+        if is_comic_info_path(entry.path) {
+            comic_info_path = .Some(entry.path.clone())
+        } else if is_page_image(entry.path) {
+            page_paths.push(entry.path.clone())
+        }
+    }
+    page_paths.sort()
+
+    let info = ComicInfo.empty()
+    if comic_info_path is .Some(meta_path) {
+        let meta_bytes = archive.bytes(meta_path, opts) catch {
+            _ => []
+        }
+        if !meta_bytes.is_empty() {
+            info = parse_comic_info(meta_bytes.view_of()) catch {
+                _ => ComicInfo.empty()
+            }
+        }
+    }
+
+    CbzBook {
+        archive,
+        page_paths,
+        comic_info: info,
+    }
+}
+
+/// Returns the number of indexed image pages in the CBZ book.
+pub fn CbzBook.page_count(book: CbzBook) -> u32 {
+    book.page_paths.len().to_u32()
+}
+
+/// Reads the raw encoded image bytes for a 0-based page index without extracting the full archive.
+pub fn CbzBook.read_page_bytes(book: CbzBook, page_index: u32) -> Vec<u8> fails { ReaderError } {
+    let idx = page_index.to_u64()
+    if idx >= book.page_paths.len() {
+        fail .CorruptedFile
+    }
+    let opts = zip.Options.default()
+    book.archive.bytes(book.page_paths[idx], opts) catch {
+        _ => fail .CorruptedFile
+    }
+}

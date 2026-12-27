@@ -1,0 +1,47 @@
+namespace bloodread
+
+test "parse ComicInfo.xml extracts title and manga direction" {
+    let sample = """
+<?xml version="1.0"?>
+<ComicInfo>
+  <Series>Berserk</Series>
+  <Title>The Black Swordsman</Title>
+  <Number>1</Number>
+  <PageCount>218</PageCount>
+  <Manga>YesAndRightToLeft</Manga>
+</ComicInfo>
+"""
+
+    let sample_bytes = std.bytes.of_str(sample)
+    let info = parse_comic_info(sample_bytes.view_of())?
+    assert info.series == .Some("Berserk")
+    assert info.title == .Some("The Black Swordsman")
+    assert info.number == .Some("1")
+    assert info.page_count == .Some(218)
+    assert info.direction == .Some(.RightToLeft)
+}
+
+test "CbzBook indexes sorted image pages and reads ComicInfo.xml" {
+    let writer = zip.Archive.new()
+    let page2: Vec<u8> = b"PAGE2"
+    let page1: Vec<u8> = b"PAGE1"
+    let meta: Vec<u8> = b"<ComicInfo><Title>Issue 1</Title><Manga>No</Manga></ComicInfo>"
+
+    writer.put("002.png", page2.view_of(), .Stored)?
+    writer.put("001.jpg", page1.view_of(), .Stored)?
+    writer.put("ComicInfo.xml", meta.view_of(), .Deflated)?
+    writer.put("readme.txt", b"ignore", .Stored)?
+
+    let raw = zip.Archive.to_bytes(writer)
+    let book = CbzBook.open_bytes(raw.view_of())?
+
+    assert book.page_count() == 2
+    assert book.page_paths[0] == "001.jpg"
+    assert book.page_paths[1] == "002.png"
+    assert book.comic_info.title == .Some("Issue 1")
+    assert book.comic_info.direction == .Some(.LeftToRight)
+
+    let p1 = book.read_page_bytes(0)?
+    assert p1.len() == 5
+    assert p1[4] == '1'
+}

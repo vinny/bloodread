@@ -1,0 +1,24 @@
+namespace bloodread
+
+/// Summary metadata extracted from a PDF using Blood's pure-Blood pkg/pdf parser.
+/// Visual page rasterization is handled separately by a native renderer (PdfRenderer/PDFium).
+@derive(Copy, Eq, Show)
+pub struct PdfMeta {
+    pub page_count: u32
+}
+
+/// Inspects PDF bytes with pkg/pdf and maps encryption/unsupported errors
+/// cleanly into ReaderError for UI display.
+pub fn inspect_pdf(data: [u8]) -> PdfMeta fails { ReaderError } {
+    let doc = pdf.parse_doc(data) catch {
+        pdf.Error.Unsupported { .. } => fail .PasswordRequired
+        _ => fail .CorruptedFile
+    }
+    let summary = pdf.check_doc(data, mut doc) catch {
+        pdf.Error.Unsupported { .. } => fail .PasswordRequired
+        _ => fail .CorruptedFile
+    }
+    PdfMeta {
+        page_count: summary.pages.to_u32(),
+    }
+}

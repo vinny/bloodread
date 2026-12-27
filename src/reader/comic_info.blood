@@ -1,0 +1,86 @@
+namespace bloodread
+
+/// Metadata parsed from a ComicInfo.xml entry inside a CBZ/CBR/CB7 archive.
+@derive(Eq, Show)
+pub struct ComicInfo {
+    pub title: Option<str>
+    pub series: Option<str>
+    pub number: Option<str>
+    pub page_count: Option<u32>
+    pub direction: Option<ReadingDirection>
+}
+
+/// Returns an empty ComicInfo record.
+pub fn ComicInfo.empty() -> ComicInfo {
+    ComicInfo {
+        title: .None,
+        series: .None,
+        number: .None,
+        page_count: .None,
+        direction: .None,
+    }
+}
+
+/// Parses ComicInfo.xml bytes using Blood's bounded pkg/xml scanner.
+pub fn parse_comic_info(raw: [u8]) -> ComicInfo fails { xml.Error } {
+    let info = ComicInfo.empty()
+    let scanner = xml.Scanner.new()
+    scanner.push(raw)
+    scanner.finish()
+
+    let current_tag = ""
+    loop {
+        match scanner.next()? {
+            .Token { token } => {
+                let buf = scanner.buffer()
+                match token.kind {
+                    .StartTag => {
+                        current_tag = try {
+                            std.text.from_utf8_slice(token.local(buf))?
+                        } catch {
+                            _ => ""
+                        }
+                    }
+                    .EndTag => {
+                        current_tag = ""
+                    }
+                    .Text => {
+                        if current_tag.is_empty() {
+                            continue
+                        }
+                        let raw_val = token.content(buf)
+                        let val = xml.decode(raw_val).trim()
+                        if val.is_empty() {
+                            continue
+                        }
+                        if current_tag == "Title" {
+                            info.title = .Some(val)
+                        } else if current_tag == "Series" {
+                            info.series = .Some(val)
+                        } else if current_tag == "Number" {
+                            info.number = .Some(val)
+                        } else if current_tag == "PageCount" {
+                            let parsed: Option<u32> = try {
+                                .Some(std.num.parse_u64(val)?.to_u32())
+                            } catch {
+                                _ => .None
+                            }
+                            if parsed is .Some(n) {
+                                info.page_count = .Some(n)
+                            }
+                        } else if current_tag == "Manga" {
+                            if val == "Yes" || val == "YesAndRightToLeft" {
+                                info.direction = .Some(.RightToLeft)
+                            } else if val == "No" {
+                                info.direction = .Some(.LeftToRight)
+                            }
+                        }
+                    }
+                    _ => ()
+                }
+            }
+            .NeedMore | .Eof => break
+        }
+    }
+    info
+}
