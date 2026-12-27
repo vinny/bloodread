@@ -1,0 +1,22 @@
+namespace bloodread
+
+/// External event codes posted from BloodReadActivity.java via BloodView.postEvent.
+pub const EV_FOLDER_GRANTED: i32 = 1001
+pub const EV_FOLDER_CANCELLED: i32 = 1002
+
+/// Routes an external event payload from BloodReadActivity into AppState.
+pub fn handle_external_event(mut state: AppState, code: i32, data: [u8]) {
+    if code == EV_FOLDER_GRANTED {
+        state.pending_folder_request = .None
+        let uri = try {
+            std.text.from_utf8_slice(data)?
+        } catch {
+            _ => ""
+        }
+        if !uri.is_empty() {
+            update(mut state, .GrantFolderUri(uri))
+        }
+    } else if code == EV_FOLDER_CANCELLED {
+        state.pending_folder_request = .None
+    }
+}
