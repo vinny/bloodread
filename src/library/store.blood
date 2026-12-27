@@ -1,0 +1,101 @@
+namespace bloodread
+
+/// Minimal JSON-persisted library record for a single book's reading progress.
+@derive(Eq, Show, std.Json)
+pub struct SavedProgress {
+    pub uri: str
+    pub title: str
+    pub format: str
+    pub current_page: u32
+    pub total_pages: u32
+}
+
+/// Persistent snapshot written to app-private storage as JSON.
+@derive(Eq, Show, std.Json)
+pub struct SavedStore {
+    pub theme: str
+    pub page_mode: str
+    pub direction: str
+    pub fit_mode: str
+    pub keep_screen_on: bool
+    pub volume_keys_turn_page: bool
+    pub tree_uris: Vec<str>
+    pub progress: Vec<SavedProgress>
+}
+
+/// Encodes the current AppState preferences, granted folders, and progress to JSON.
+pub fn export_store_json(state: AppState) -> str {
+    let progress: Vec<SavedProgress> = []
+    for book in state.books {
+        if book.current_page > 0 {
+            progress.push(SavedProgress {
+                uri: book.uri.clone(),
+                title: book.title.clone(),
+                format: book.format.label(),
+                current_page: book.current_page,
+                total_pages: book.total_pages,
+            })
+        }
+    }
+    let snapshot = SavedStore {
+        theme: state.settings.theme.label(),
+        page_mode: state.settings.page_mode.label(),
+        direction: state.settings.direction.label(),
+        fit_mode: state.settings.fit_mode.label(),
+        keep_screen_on: state.settings.keep_screen_on,
+        volume_keys_turn_page: state.settings.volume_keys_turn_page,
+        tree_uris: state.granted_tree_uris.clone(),
+        progress,
+    }
+    std.json.encode(snapshot)
+}
+
+/// Applies a decoded SavedStore JSON payload onto an existing AppState.
+pub fn import_store_json(mut state: AppState, raw: str) fails { std.json.Bad } {
+    let snapshot: SavedStore = std.json.decode(raw)?
+    state.settings.theme = match snapshot.theme {
+        "Dark" => .Dark
+        "OLED" => .Oled
+        _ => .Light
+    }
+    state.settings.page_mode = match snapshot.page_mode {
+        "Double" => .Double
+        "Continuous" => .ContinuousVertical
+        _ => .Single
+    }
+    state.settings.direction = match snapshot.direction {
+        "RTL" => .RightToLeft
+        _ => .LeftToRight
+    }
+    state.settings.fit_mode = match snapshot.fit_mode {
+        "Fit height" => .FitHeight
+        "Original" => .Original
+        _ => .FitWidth
+    }
+    state.settings.keep_screen_on = snapshot.keep_screen_on
+    state.settings.volume_keys_turn_page = snapshot.volume_keys_turn_page
+    state.granted_tree_uris = snapshot.tree_uris
+
+    for saved in snapshot.progress {
+        let found = false
+        for i in 0..state.books.len() {
+            if state.books[i].uri == saved.uri {
+                state.books[i].current_page = saved.current_page
+                state.books[i].total_pages = saved.total_pages
+                found = true
+                break
+            }
+        }
+        if !found {
+            state.books.push(BookItem {
+                uri: saved.uri.clone(),
+                title: saved.title.clone(),
+                format: format_from_name(saved.title),
+                size_bytes: 0,
+                current_page: saved.current_page,
+                total_pages: saved.total_pages,
+                cover_ready: false,
+            })
+        }
+    }
+}

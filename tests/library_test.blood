@@ -1,0 +1,101 @@
+namespace bloodread
+
+test "list folder items filters to subfolders and supported books" {
+    let tree_uri = "content://com.android.externalstorage.documents/tree/primary%3AComics"
+    let sub_uri = "content://tree/sub"
+    let cbz_uri = "content://tree/vol01.cbz"
+    let pdf_uri = "content://tree/notes.pdf"
+    let txt_uri = "content://tree/readme.txt"
+    let payload: Vec<u8> = b"PK\x03\x04demo"
+
+    let config = blood_android_fs.MockConfig.with_trees(
+        blood_android_fs.MockTreeRule.scripted([.Uri(tree_uri.clone())], 0),
+        [
+            blood_android_fs.MockTreeFolder {
+                tree_uri: tree_uri.clone(),
+                folder_uri: "",
+                entries: [
+                    blood_android_fs.TreeEntry {
+                        is_dir: true,
+                        size: 0,
+                        mime_type: "vnd.android.document/directory",
+                        uri: sub_uri,
+                        name: "Berserk",
+                    },
+                    blood_android_fs.TreeEntry {
+                        is_dir: false,
+                        size: 8,
+                        mime_type: "application/vnd.comicbook+zip",
+                        uri: cbz_uri.clone(),
+                        name: "Vol01.cbz",
+                    },
+                    blood_android_fs.TreeEntry {
+                        is_dir: false,
+                        size: 4096,
+                        mime_type: "application/pdf",
+                        uri: pdf_uri,
+                        name: "Guide.pdf",
+                    },
+                    blood_android_fs.TreeEntry {
+                        is_dir: false,
+                        size: 120,
+                        mime_type: "text/plain",
+                        uri: txt_uri,
+                        name: "ignore.txt",
+                    },
+                ],
+            },
+        ],
+        [blood_android_fs.MockTreeFile { doc_uri: cbz_uri.clone(), fd: 11 }],
+        [blood_android_fs.MockDocumentContent { fd: 11, data: payload }],
+    )
+
+    provide { blood_android_fs.AndroidFs.Mock(move config) } {
+        let items = list_folder_items(tree_uri, "")?
+        assert items.len() == 3
+        assert items[0].kind == .Subfolder
+        assert items[0].name == "Berserk"
+        assert items[1].kind == .ReadableFile(.Cbz)
+        assert items[2].kind == .ReadableFile(.Pdf)
+
+        let bytes = read_tree_document_bounded(cbz_uri, 1024)?
+        assert bytes.len() == 8
+        assert bytes[0] == 'P'
+        assert bytes[1] == 'K'
+    }
+}
+
+test "store JSON round-trips settings and progress" {
+    let s = AppState.initial()
+    update(mut s, .SetTheme(.Oled))
+    update(mut s, .SetDirection(.RightToLeft))
+    update(mut s, .SetPageMode(.Double))
+    update(mut s, .GrantFolderUri("content://tree/comics"))
+    s.books.push(BookItem {
+        uri: "content://tree/comics/v1.cbz",
+        title: "Akira Vol. 1.cbz",
+        format: .Cbz,
+        size_bytes: 2048,
+        current_page: 55,
+        total_pages: 350,
+        cover_ready: false,
+    })
+
+    let encoded = export_store_json(s)
+    let restored = AppState.initial()
+    import_store_json(mut restored, encoded)?
+
+    assert restored.settings.theme == .Oled
+    assert restored.settings.direction == .RightToLeft
+    assert restored.settings.page_mode == .Double
+    assert restored.granted_tree_uris.len() == 1
+    assert restored.books.len() == 1
+    assert restored.books[0].current_page == 55
+    assert restored.books[0].total_pages == 350
+}
+
+test "format size uses readable units" {
+    assert format_size(512) == "512 B"
+    assert format_size(2048) == "2 KB"
+    assert format_size(5242880) == "5.0 MB"
+}

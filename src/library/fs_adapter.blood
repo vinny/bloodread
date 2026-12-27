@@ -1,0 +1,103 @@
+namespace bloodread
+
+/// Folder row returned for the Folders screen (preserves real SAF hierarchy).
+@derive(Eq, Show)
+pub enum FolderItemKind {
+    Subfolder
+    ReadableFile(FormatKind)
+}
+
+/// Single entry displayed on the Folders screen.
+@derive(Eq, Show)
+pub struct FolderItem {
+    pub kind: FolderItemKind
+    pub name: str
+    pub uri: str
+    pub size_bytes: u64
+}
+
+/// Formats a byte count into a short human-readable string (e.g. "12.4 MB").
+pub fn format_size(bytes: u64) -> str {
+    if bytes < 1024 {
+        return "$bytes B"
+    }
+    let kb = bytes / 1024
+    if kb < 1024 {
+        return "$kb KB"
+    }
+    let mb_x10 = (bytes * 10) / (1024 * 1024)
+    let whole = mb_x10 / 10
+    let frac = mb_x10 % 10
+    "$whole.$frac MB"
+}
+
+/// Lists direct children of folder_uri inside a granted SAF tree, keeping
+/// subfolders and readable books only (no flattening, no hidden device scan).
+pub fn list_folder_items(
+    tree_uri: str,
+    folder_uri: str,
+) -> Vec<FolderItem> needs { blood_android_fs.AndroidFs } fails { blood_android_fs.FsError } {
+    let entries = blood_android_fs.list_tree(tree_uri, folder_uri)?
+    let out: Vec<FolderItem> = []
+    for entry in entries {
+        if entry.is_dir {
+            out.push(FolderItem {
+                kind: .Subfolder,
+                name: entry.name.clone(),
+                uri: entry.uri.clone(),
+                size_bytes: 0,
+            })
+        } else {
+            let fmt = format_from_name(entry.name)
+            if fmt != .Unknown {
+                out.push(FolderItem {
+                    kind: .ReadableFile(fmt),
+                    name: entry.name.clone(),
+                    uri: entry.uri.clone(),
+                    size_bytes: entry.size,
+                })
+            }
+        }
+    }
+    out
+}
+
+/// Reads all bytes of a document URI inside a granted SAF tree into memory
+/// up to max_bytes, closing the linear DocumentFd deterministically.
+pub fn read_tree_document_bounded(
+    doc_uri: str,
+    max_bytes: u64,
+) -> Vec<u8> needs { blood_android_fs.AndroidFs } fails { blood_android_fs.FsError, ReaderError } {
+    let fd = blood_android_fs.open_tree_document(doc_uri)?
+    defer blood_android_fs.close_document_quiet(move fd)
+
+    let total = blood_android_fs.document_size(fd)?
+    if total == 0 {
+        fail .CorruptedFile
+    }
+    let target = if total > max_bytes { max_bytes } else { total }
+    let out = std.bytes.Bytes.with_capacity(target)
+    let chunk: [u8; 4096] = [0; 4096]
+    let offset: u64 = 0
+    while offset < target {
+        let remaining = target - offset
+        let want: u64 = if remaining < 4096 { remaining } else { 4096 }
+        let n = blood_android_fs.document_read_at(fd, offset, mut chunk[0..want])?
+        if n == 0 {
+            break
+        }
+        out.push_bytes(chunk[0..n])
+        offset += n
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Maps a blood_android_fs.FsError into a user-facing ReaderError.
+pub fn reader_error_from_fs(err: blood_android_fs.FsError) -> ReaderError {
+    match err.kind {
+        .NotInitialized => .AccessDenied
+        .InvalidPermission => .AccessDenied
+        .PlatformError => .CorruptedFile
+        _ => .AccessDenied
+    }
+}
