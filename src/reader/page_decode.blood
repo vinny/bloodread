@@ -1,0 +1,65 @@
+namespace bloodread
+
+/// Decoded RGBA8 image ready for upload to the Vulkan image_store (16 MiB cap).
+pub struct DecodedPage {
+    pub width: u32
+    pub height: u32
+    pub rgba: Vec<u8>
+}
+
+/// Byte size of the decoded RGBA8 raster.
+pub fn DecodedPage.byte_len(page: DecodedPage) -> u64 {
+    page.rgba.len()
+}
+
+/// Maximum RGBA8 bytes budget for a single cover thumbnail (fits dozens in 16 MiB).
+pub const COVER_MAX_W: u32 = 360
+pub const COVER_MAX_H: u32 = 540
+
+/// Maximum dimension allowed for a decoded comic page texture on mobile.
+pub const PAGE_MAX_EDGE: u32 = 2048
+
+/// Computes target dimensions preserving aspect ratio without upscaling.
+pub fn fit_within(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if src_w == 0 || src_h == 0 || max_w == 0 || max_h == 0 {
+        return (1, 1)
+    }
+    if src_w <= max_w && src_h <= max_h {
+        return (src_w, src_h)
+    }
+    let scale_w = max_w.to_f32() / src_w.to_f32()
+    let scale_h = max_h.to_f32() / src_h.to_f32()
+    let scale = if scale_w < scale_h { scale_w } else { scale_h }
+    let w = (src_w.to_f32() * scale).to_u32()
+    let h = (src_h.to_f32() * scale).to_u32()
+    let out_w = if w == 0 { 1 } else { w }
+    let out_h = if h == 0 { 1 } else { h }
+    (out_w, out_h)
+}
+
+/// Decodes encoded image bytes (JPEG/PNG/WebP/GIF/BMP/QOI) into straight RGBA8
+/// scaled to fit within max_w x max_h without upscaling.
+pub fn decode_page_rgba(bytes: [u8], max_w: u32, max_h: u32) -> DecodedPage fails { ReaderError } {
+    let caps = image.Caps.default()
+    let src = image.decode(bytes, caps) catch {
+        _ => fail .CorruptedFile
+    }
+    let (target_w, target_h) = fit_within(src.w, src.h, max_w, max_h)
+    let out = if target_w == src.w && target_h == src.h {
+        src
+    } else {
+        image.resample(src, target_w, target_h, .Bilinear) catch {
+            _ => fail .CorruptedFile
+        }
+    }
+    DecodedPage {
+        width: out.w,
+        height: out.h,
+        rgba: out.pixels,
+    }
+}
+
+/// Decodes a comic page cover thumbnail bounded to COVER_MAX_W x COVER_MAX_H.
+pub fn decode_cover_rgba(bytes: [u8]) -> DecodedPage fails { ReaderError } {
+    decode_page_rgba(bytes, COVER_MAX_W, COVER_MAX_H)?
+}

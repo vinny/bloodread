@@ -1,0 +1,32 @@
+namespace bloodread
+
+test "fit within preserves aspect ratio and never upscales" {
+    let (w1, h1) = fit_within(200, 300, 360, 540)
+    assert w1 == 200 && h1 == 300
+
+    let (w2, h2) = fit_within(1000, 1500, 360, 540)
+    assert w2 == 360 && h2 == 540
+
+    let (w3, h3) = fit_within(2000, 1000, 1000, 1000)
+    assert w3 == 1000 && h3 == 500
+}
+
+test "decode page rgba decodes and downscales generated PNG" {
+    let raw_pixels: Vec<u8> = []
+    for _i in 0..(4 * 4) {
+        raw_pixels.push(0x9B)
+        raw_pixels.push(0x2C)
+        raw_pixels.push(0x2C)
+        raw_pixels.push(0xFF)
+    }
+    let img = image.Image {
+        w: 4,
+        h: 4,
+        pixels: raw_pixels,
+    }
+    let png = image.png_encode(img)?
+    let decoded = decode_page_rgba(png.view_of(), 2, 2)?
+    assert decoded.width == 2
+    assert decoded.height == 2
+    assert decoded.byte_len() == (2 * 2 * 4)
+}
