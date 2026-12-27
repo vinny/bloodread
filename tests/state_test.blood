@@ -1,0 +1,112 @@
+namespace bloodread
+
+fn sample_books() -> Vec<BookItem> {
+    [
+        BookItem {
+            uri: "content://tree/berserk-01.cbz",
+            title: "Berserk Vol. 01",
+            format: .Cbz,
+            size_bytes: 52428800,
+            current_page: 42,
+            total_pages: 218,
+            cover_ready: true,
+        },
+        BookItem {
+            uri: "content://tree/dune.epub",
+            title: "Dune",
+            format: .Epub,
+            size_bytes: 1048576,
+            current_page: 0,
+            total_pages: 412,
+            cover_ready: false,
+        },
+        BookItem {
+            uri: "content://tree/spec.pdf",
+            title: "Manual",
+            format: .Pdf,
+            size_bytes: 8388608,
+            current_page: 10,
+            total_pages: 10,
+            cover_ready: true,
+        },
+    ]
+}
+
+test "format detection and library filters" {
+    assert format_from_name("Vol01.CBZ") == .Cbz
+    assert format_from_name("issue.zip") == .Cbz
+    assert format_from_name("comic.cbr") == .Cbr
+    assert format_from_name("archive.CB7") == .Cb7
+    assert format_from_name("paper.pdf") == .Pdf
+    assert format_from_name("novel.epub") == .Epub
+    assert format_from_name("notes.txt") == .Unknown
+
+    let s = AppState.initial()
+    s.books = sample_books()
+    assert s.visible_book_indices().len() == 3
+
+    update(mut s, .SetFilter(.Comics))
+    assert s.visible_book_indices().len() == 1
+    assert s.visible_book_indices()[0] == 0
+
+    update(mut s, .SetFilter(.Pdf))
+    assert s.visible_book_indices().len() == 1
+    assert s.visible_book_indices()[0] == 2
+
+    update(mut s, .SetFilter(.Epub))
+    assert s.visible_book_indices().len() == 1
+    assert s.visible_book_indices()[0] == 1
+}
+
+test "continue reading and progress percentage" {
+    let s = AppState.initial()
+    assert s.continue_reading_index() is .None
+
+    s.books = sample_books()
+    assert s.continue_reading_index() == .Some(0)
+    assert s.books[0].progress_pct() == 19
+    assert !s.books[1].in_progress()
+    assert !s.books[2].in_progress()
+    assert s.books[2].progress_pct() == 100
+}
+
+test "reader tap zones respect reading direction" {
+    let s = AppState.initial()
+    s.books = sample_books()
+
+    update(mut s, .OpenBook(0))
+    assert s.route == .Reader
+    assert s.active_page == 42
+    assert !s.reader_overlay_visible
+
+    handle_reader_tap(mut s, 0.5)
+    assert s.reader_overlay_visible
+    handle_reader_tap(mut s, 0.5)
+    assert !s.reader_overlay_visible
+
+    handle_reader_tap(mut s, 0.85)
+    assert s.active_page == 43
+    handle_reader_tap(mut s, 0.15)
+    assert s.active_page == 42
+
+    update(mut s, .SetDirection(.RightToLeft))
+    handle_reader_tap(mut s, 0.15)
+    assert s.active_page == 43
+    handle_reader_tap(mut s, 0.85)
+    assert s.active_page == 42
+    assert s.books[0].current_page == 42
+}
+
+test "reset defaults preserves reduce motion" {
+    let s = AppState.initial()
+    update(mut s, .SetTheme(.Oled))
+    update(mut s, .SetDirection(.RightToLeft))
+    update(mut s, .SetPageMode(.Double))
+    update(mut s, .SetReduceMotion(true))
+    update(mut s, .ResetDefaults)
+
+    assert s.settings.theme == .Light
+    assert s.settings.direction == .LeftToRight
+    assert s.settings.page_mode == .Single
+    assert s.settings.reduce_motion
+}

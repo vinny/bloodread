@@ -1,0 +1,320 @@
+namespace bloodread
+
+/// Top-level app screens.
+@derive(Copy, Eq, Hash, Show)
+pub enum Route {
+    Library
+    Folders
+    Reader
+}
+
+/// Quick filter chips shown on the Library screen.
+@derive(Copy, Eq, Hash, Show)
+pub enum LibraryFilter {
+    All
+    Comics
+    Pdf
+    Epub
+}
+
+/// Returns the sentence-case English label for a library filter chip.
+pub fn LibraryFilter.label(f: LibraryFilter) -> str {
+    match f {
+        .All => "All"
+        .Comics => "Comics"
+        .Pdf => "PDF"
+        .Epub => "EPUB"
+    }
+}
+
+/// Supported book and archive formats.
+@derive(Copy, Eq, Hash, Show)
+pub enum FormatKind {
+    Cbz
+    Cbr
+    Cb7
+    Pdf
+    Epub
+    Unknown
+}
+
+/// Returns the short uppercase badge text for a format.
+pub fn FormatKind.label(fmt: FormatKind) -> str {
+    match fmt {
+        .Cbz => "CBZ"
+        .Cbr => "CBR"
+        .Cb7 => "CB7"
+        .Pdf => "PDF"
+        .Epub => "EPUB"
+        .Unknown => "FILE"
+    }
+}
+
+/// Returns true when the format matches the selected Library filter.
+pub fn FormatKind.matches_filter(fmt: FormatKind, filter: LibraryFilter) -> bool {
+    match filter {
+        .All => fmt != .Unknown
+        .Comics => fmt == .Cbz || fmt == .Cbr || fmt == .Cb7
+        .Pdf => fmt == .Pdf
+        .Epub => fmt == .Epub
+    }
+}
+
+/// Infers FormatKind from a file name extension (case-insensitive).
+pub fn format_from_name(name: str) -> FormatKind {
+    let lower = to_ascii_lower(name)
+    if lower.ends_with(".cbz") || lower.ends_with(".zip") {
+        return .Cbz
+    }
+    if lower.ends_with(".cbr") || lower.ends_with(".rar") {
+        return .Cbr
+    }
+    if lower.ends_with(".cb7") || lower.ends_with(".7z") {
+        return .Cb7
+    }
+    if lower.ends_with(".pdf") {
+        return .Pdf
+    }
+    if lower.ends_with(".epub") {
+        return .Epub
+    }
+    .Unknown
+}
+
+/// Converts ASCII uppercase letters in a string to lowercase.
+fn to_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch >= 65 && ch <= 90 {
+            out.push_byte(ch + 32)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    try {
+        out.to_str()?
+    } catch {
+        _ => s.clone()
+    }
+}
+
+/// Reading layout mode.
+@derive(Copy, Eq, Hash, Show)
+pub enum PageMode {
+    Single
+    Double
+    ContinuousVertical
+}
+
+/// Returns the user-facing label for a reading layout mode.
+pub fn PageMode.label(mode: PageMode) -> str {
+    match mode {
+        .Single => "Single"
+        .Double => "Double"
+        .ContinuousVertical => "Continuous"
+    }
+}
+
+/// Page turn direction (can be overridden from ComicInfo.xml).
+@derive(Copy, Eq, Hash, Show)
+pub enum ReadingDirection {
+    LeftToRight
+    RightToLeft
+}
+
+/// Returns the compact direction label shown in the reader bar.
+pub fn ReadingDirection.label(dir: ReadingDirection) -> str {
+    match dir {
+        .LeftToRight => "LTR"
+        .RightToLeft => "RTL"
+    }
+}
+
+/// How each page scales to fit the viewport.
+@derive(Copy, Eq, Hash, Show)
+pub enum FitMode {
+    FitWidth
+    FitHeight
+    Original
+}
+
+/// Returns the user-facing label for a fit mode.
+pub fn FitMode.label(mode: FitMode) -> str {
+    match mode {
+        .FitWidth => "Fit width"
+        .FitHeight => "Fit height"
+        .Original => "Original"
+    }
+}
+
+/// Persistent user reading and system preferences.
+@derive(Copy, Eq, Show)
+pub struct ReadingSettings {
+    pub theme: ThemeMode
+    pub page_mode: PageMode
+    pub direction: ReadingDirection
+    pub fit_mode: FitMode
+    pub keep_screen_on: bool
+    pub volume_keys_turn_page: bool
+    pub reduce_motion: bool
+    pub brightness_pct: u32
+}
+
+/// Returns factory-default reading settings.
+pub fn ReadingSettings.defaults() -> ReadingSettings {
+    ReadingSettings {
+        theme: .Light,
+        page_mode: .Single,
+        direction: .LeftToRight,
+        fit_mode: .FitWidth,
+        keep_screen_on: true,
+        volume_keys_turn_page: true,
+        reduce_motion: false,
+        brightness_pct: 100,
+    }
+}
+
+/// Lightweight metadata for a single book in the Library.
+@derive(Eq, Show)
+pub struct BookItem {
+    pub uri: str
+    pub title: str
+    pub format: FormatKind
+    pub size_bytes: u64
+    pub current_page: u32
+    pub total_pages: u32
+    pub cover_ready: bool
+}
+
+/// Computes integer completion percentage in 0..=100.
+pub fn BookItem.progress_pct(book: BookItem) -> u32 {
+    if book.total_pages == 0 {
+        return 0
+    }
+    let clamped = if book.current_page > book.total_pages {
+        book.total_pages
+    } else {
+        book.current_page
+    }
+    (clamped * 100) / book.total_pages
+}
+
+/// Returns true when the book has started reading and is not finished.
+pub fn BookItem.in_progress(book: BookItem) -> bool {
+    book.current_page > 0 && book.total_pages > 0 && book.current_page < book.total_pages
+}
+
+/// Simple breadcrumb segment for real SAF folder navigation.
+@derive(Eq, Show)
+pub struct FolderCrumb {
+    pub name: str
+    pub uri: str
+}
+
+/// Error state displayed directly to the user without raw error codes.
+@derive(Eq, Show)
+pub enum ReaderError {
+    CorruptedFile
+    PasswordRequired
+    UnsupportedFormat
+    AccessDenied
+}
+
+/// Returns a plain-English explanation for a reader error.
+pub fn ReaderError.message(err: ReaderError) -> str {
+    match err {
+        .CorruptedFile => "This file appears to be corrupted and could not be opened."
+        .PasswordRequired => "This file is password-protected."
+        .UnsupportedFormat => "This file format is not supported yet."
+        .AccessDenied => "BloodRead no longer has access to this folder."
+    }
+}
+
+/// Returns the single primary action label matching the error state.
+pub fn ReaderError.action_label(err: ReaderError) -> str {
+    match err {
+        .PasswordRequired => "Enter password"
+        .AccessDenied => "Choose folder"
+        .CorruptedFile => "Back"
+        .UnsupportedFormat => "Back"
+    }
+}
+
+/// Complete application state driving all four screens.
+pub struct AppState {
+    pub route: Route
+    pub filter: LibraryFilter
+    pub search_query: str
+    pub search_open: bool
+    pub quick_sheet_open: bool
+    pub reader_overlay_visible: bool
+    pub settings: ReadingSettings
+    pub granted_tree_uris: Vec<str>
+    pub breadcrumbs: Vec<FolderCrumb>
+    pub books: Vec<BookItem>
+    pub active_book_index: Option<u64>
+    pub active_page: u32
+    pub active_total_pages: u32
+    pub page_decode_elapsed_ms: u64
+    pub reader_error: Option<ReaderError>
+    pub pending_folder_request: Option<i32>
+    pub next_request_code: i32
+    pub thumbnail_cache_cleared_count: u32
+}
+
+/// Creates a clean initial state with no folders and default settings.
+pub fn AppState.initial() -> AppState {
+    AppState {
+        route: .Library,
+        filter: .All,
+        search_query: "",
+        search_open: false,
+        quick_sheet_open: false,
+        reader_overlay_visible: false,
+        settings: ReadingSettings.defaults(),
+        granted_tree_uris: [],
+        breadcrumbs: [],
+        books: [],
+        active_book_index: .None,
+        active_page: 0,
+        active_total_pages: 0,
+        page_decode_elapsed_ms: 0,
+        reader_error: .None,
+        pending_folder_request: .None,
+        next_request_code: 200,
+        thumbnail_cache_cleared_count: 0,
+    }
+}
+
+/// Returns the index of the most recent in-progress book, if any.
+pub fn AppState.continue_reading_index(state: AppState) -> Option<u64> {
+    if state.active_book_index is .Some(idx) {
+        if idx < state.books.len() && state.books[idx].in_progress() {
+            return .Some(idx)
+        }
+    }
+    for i in 0..state.books.len() {
+        if state.books[i].in_progress() {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Returns indices of books matching the active format filter and search query.
+pub fn AppState.visible_book_indices(state: AppState) -> Vec<u64> {
+    let result: Vec<u64> = []
+    let q = to_ascii_lower(state.search_query)
+    for i in 0..state.books.len() {
+        let book = state.books[i]
+        if !book.format.matches_filter(state.filter) {
+            continue
+        }
+        if !q.is_empty() && !to_ascii_lower(book.title).contains(q) {
+            continue
+        }
+        result.push(i)
+    }
+    result
+}

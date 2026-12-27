@@ -1,0 +1,215 @@
+namespace bloodread
+
+/// User and system events handled by the pure update function.
+pub enum Msg {
+    Navigate(Route)
+    SetFilter(LibraryFilter)
+    ToggleSearch
+    SetSearchQuery(str)
+    OpenBook(u64)
+    CloseReader
+    ToggleReaderOverlay
+    NextPage
+    PrevPage
+    JumpToPage(u32)
+    ToggleQuickSheet
+    SetTheme(ThemeMode)
+    SetPageMode(PageMode)
+    SetDirection(ReadingDirection)
+    CyclePageMode
+    ToggleDirection
+    SetFitMode(FitMode)
+    SetKeepScreenOn(bool)
+    SetVolumeKeysTurnPage(bool)
+    SetReduceMotion(bool)
+    SetBrightness(u32)
+    ClearThumbnailCache
+    ResetDefaults
+    SetReaderError(Option<ReaderError>)
+    DismissError
+    GrantFolderUri(str)
+}
+
+/// Pure state reducer applying a single Msg to AppState.
+pub fn update(mut state: AppState, move msg: Msg) {
+    match msg {
+        .Navigate(route) => {
+            state.route = route
+            if route != .Reader {
+                state.reader_overlay_visible = false
+                state.quick_sheet_open = false
+            }
+        }
+        .SetFilter(filter) => {
+            state.filter = filter
+        }
+        .ToggleSearch => {
+            state.search_open = !state.search_open
+            if !state.search_open {
+                state.search_query = ""
+            }
+        }
+        .SetSearchQuery(query) => {
+            state.search_query = query
+        }
+        .OpenBook(idx) => {
+            if idx < state.books.len() {
+                state.active_book_index = .Some(idx)
+                let start = if state.books[idx].current_page == 0 {
+                    1
+                } else {
+                    state.books[idx].current_page
+                }
+                state.active_page = start
+                state.active_total_pages = state.books[idx].total_pages
+                state.reader_error = .None
+                state.reader_overlay_visible = false
+                state.quick_sheet_open = false
+                state.route = .Reader
+            }
+        }
+        .CloseReader => {
+            sync_active_progress(mut state)
+            state.reader_overlay_visible = false
+            state.quick_sheet_open = false
+            state.reader_error = .None
+            state.route = .Library
+        }
+        .ToggleReaderOverlay => {
+            state.reader_overlay_visible = !state.reader_overlay_visible
+            if !state.reader_overlay_visible {
+                state.quick_sheet_open = false
+            }
+        }
+        .NextPage => {
+            let step: u32 = if state.settings.page_mode == .Double { 2 } else { 1 }
+            if state.active_total_pages > 0 {
+                let next = state.active_page + step
+                state.active_page = if next > state.active_total_pages {
+                    state.active_total_pages
+                } else {
+                    next
+                }
+                sync_active_progress(mut state)
+            }
+        }
+        .PrevPage => {
+            let step: u32 = if state.settings.page_mode == .Double { 2 } else { 1 }
+            if state.active_page > step {
+                state.active_page -= step
+            } else if state.active_total_pages > 0 {
+                state.active_page = 1
+            }
+            sync_active_progress(mut state)
+        }
+        .JumpToPage(page) => {
+            if state.active_total_pages == 0 {
+                state.active_page = 0
+            } else if page < 1 {
+                state.active_page = 1
+            } else if page > state.active_total_pages {
+                state.active_page = state.active_total_pages
+            } else {
+                state.active_page = page
+            }
+            sync_active_progress(mut state)
+        }
+        .ToggleQuickSheet => {
+            state.quick_sheet_open = !state.quick_sheet_open
+        }
+        .SetTheme(theme) => {
+            state.settings.theme = theme
+        }
+        .SetPageMode(mode) => {
+            state.settings.page_mode = mode
+        }
+        .SetDirection(dir) => {
+            state.settings.direction = dir
+        }
+        .CyclePageMode => {
+            state.settings.page_mode = match state.settings.page_mode {
+                .Single => .Double
+                .Double => .ContinuousVertical
+                .ContinuousVertical => .Single
+            }
+        }
+        .ToggleDirection => {
+            state.settings.direction = match state.settings.direction {
+                .LeftToRight => .RightToLeft
+                .RightToLeft => .LeftToRight
+            }
+        }
+        .SetFitMode(fit) => {
+            state.settings.fit_mode = fit
+        }
+        .SetKeepScreenOn(on) => {
+            state.settings.keep_screen_on = on
+        }
+        .SetVolumeKeysTurnPage(on) => {
+            state.settings.volume_keys_turn_page = on
+        }
+        .SetReduceMotion(on) => {
+            state.settings.reduce_motion = on
+        }
+        .SetBrightness(pct) => {
+            state.settings.brightness_pct = if pct > 100 { 100 } else { pct }
+        }
+        .ClearThumbnailCache => {
+            state.thumbnail_cache_cleared_count += 1
+        }
+        .ResetDefaults => {
+            let keep_reduce = state.settings.reduce_motion
+            state.settings = ReadingSettings.defaults()
+            state.settings.reduce_motion = keep_reduce
+        }
+        .SetReaderError(err) => {
+            state.reader_error = err
+        }
+        .DismissError => {
+            state.reader_error = .None
+            if state.route == .Reader {
+                state.route = .Library
+            }
+        }
+        .GrantFolderUri(uri) => {
+            if !state.granted_tree_uris.contains(uri) {
+                state.granted_tree_uris.push(uri)
+            }
+        }
+    }
+}
+
+/// Persists active_page back into the active BookItem when available.
+fn sync_active_progress(mut state: AppState) {
+    if state.active_book_index is .Some(idx) {
+        if idx < state.books.len() {
+            state.books[idx].current_page = state.active_page
+        }
+    }
+}
+
+/// Applies a horizontal tap in the reader (left third / center / right third),
+/// respecting the active reading direction (LTR vs RTL).
+pub fn handle_reader_tap(mut state: AppState, x_fraction: f32) {
+    if x_fraction >= 0.33 && x_fraction <= 0.67 {
+        update(mut state, .ToggleReaderOverlay)
+        return
+    }
+    let tapped_left = x_fraction < 0.33
+    match state.settings.direction {
+        .LeftToRight => {
+            if tapped_left {
+                update(mut state, .PrevPage)
+            } else {
+                update(mut state, .NextPage)
+            }
+        }
+        .RightToLeft => {
+            if tapped_left {
+                update(mut state, .NextPage)
+            } else {
+                update(mut state, .PrevPage)
+            }
+        }
+    }
+}
