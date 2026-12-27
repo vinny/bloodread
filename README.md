@@ -40,6 +40,10 @@ blood check
 blood test
 ```
 
+## AI disclosure
+
+This project was developed with AI assistance. Review and test the code against your target Blood version and Android devices before using it in production.
+
 ## License
 
 MIT
