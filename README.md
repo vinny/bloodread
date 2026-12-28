@@ -16,7 +16,6 @@ Lightweight Android reader for manga, comics, PDFs, EPUBs, and compressed comic 
 | `CBZ` / `ZIP` + `ComicInfo.xml` | Supported | `pkg/zip`, `pkg/xml`, `pkg/image` + Android `ZipFile`/`BitmapFactory` |
 | `PDF` | Supported | `pkg/pdf` (metadata/text) + Android `PdfRenderer` |
 | `EPUB` | Supported | `container.xml` / OPF spine + `StaticLayout` themed pagination |
-| `CBR` / `RAR`, `CB7` / `7Z` | Planned | Streaming native decoders |
 
 ## Layout
 

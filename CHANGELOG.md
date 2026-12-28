@@ -29,3 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EPUB` reader support in `BloodReadActivity.java` parsing `META-INF/container.xml`, OPF `manifest`/`spine`, stripping HTML/entities, and paginating with `StaticLayout` using the active `Light`/`Dark`/`OLED` theme palette (`430,558 B` APK, `337 ms` cold start).
 - Reader pinch-to-zoom (`EV_PINCH` up to `4×`) with drag panning and hardware volume-key page turning (`KEYCODE_VOLUME_DOWN` / `KEYCODE_VOLUME_UP`) (`430,558 B` APK, `354 ms` cold start).
 - `Library` title search filter via native Android dialog (`Search` button in the filter row, case-insensitive substring matching, `Apply` / `Clear`) (`430,558 B` APK, `301 ms` cold start).
+
+### Changed
+- Replaced the search popup dialog with a themed inline search bar directly inside the screen with live keystroke filtering (`TextWatcher`) and an inline `×` clear/close button (`430,558 B` APK, `289 ms` cold start on moto g85 5G).
+- Kept format scope lean (`CBZ/ZIP` + `ComicInfo.xml`, `PDF`, and `EPUB`); dropped `CBR/RAR` and `CB7/7Z` from the roadmap.

@@ -1,8 +1,7 @@
 package com.vinny.bloodread;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -10,17 +9,26 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.text.Editable;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -58,6 +66,9 @@ public class BloodReadActivity extends Activity {
     private static final String PROG_PREFIX = "page_";
 
     private BloodView bloodView;
+    private LinearLayout searchBar;
+    private EditText searchInput;
+    private TextView searchClearBtn;
 
     // Active book session (PDF or CBZ/ZIP).
     private ParcelFileDescriptor activePfd;
@@ -82,7 +93,101 @@ public class BloodReadActivity extends Activity {
         bloodView = new BloodView(this);
         bloodView.setId(BLOOD_VIEW_ID);
         bloodView.setDarkStatusBarIcons(true);
-        setContentView(bloodView);
+
+        FrameLayout root = new FrameLayout(this);
+        root.addView(bloodView, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        buildInlineSearchBar(root);
+        setContentView(root);
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void buildInlineSearchBar(FrameLayout root) {
+        searchBar = new LinearLayout(this);
+        searchBar.setOrientation(LinearLayout.HORIZONTAL);
+        searchBar.setGravity(Gravity.CENTER_VERTICAL);
+        searchBar.setPadding(dp(12), dp(4), dp(8), dp(4));
+        searchBar.setVisibility(View.GONE);
+
+        searchInput = new EditText(this);
+        searchInput.setSingleLine(true);
+        searchInput.setHint("Search titles...");
+        searchInput.setTextSize(14f);
+        searchInput.setBackground(null);
+        searchInput.setPadding(dp(4), dp(6), dp(4), dp(6));
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void afterTextChanged(Editable s) {}
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (bloodView != null) {
+                    String q = s != null ? s.toString() : "";
+                    bloodView.postEvent(EV_SEARCH_QUERY, q.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        });
+
+        searchClearBtn = new TextView(this);
+        searchClearBtn.setText("×");
+        searchClearBtn.setTextSize(20f);
+        searchClearBtn.setGravity(Gravity.CENTER);
+        searchClearBtn.setPadding(dp(12), dp(4), dp(10), dp(4));
+        searchClearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideInlineSearch(true);
+            }
+        });
+
+        searchBar.addView(searchInput, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+        ));
+        searchBar.addView(searchClearBtn, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            dp(44)
+        );
+        lp.topMargin = dp(104);
+        lp.leftMargin = dp(16);
+        lp.rightMargin = dp(16);
+        root.addView(searchBar, lp);
+    }
+
+    private void styleSearchBarForTheme(int themeMode) {
+        int bgColor = (themeMode == 0) ? 0xFFF0EDE6 : ((themeMode == 1) ? 0xFF24272B : 0xFF141418);
+        int fgColor = (themeMode == 0) ? 0xFF18181B : ((themeMode == 1) ? 0xFFF2F2F3 : 0xFFE8E8EA);
+        int hintColor = (themeMode == 0) ? 0xFF8A8D93 : ((themeMode == 1) ? 0xFF6E7178 : 0xFF5E6166);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(8));
+        searchBar.setBackground(bg);
+        searchInput.setTextColor(fgColor);
+        searchInput.setHintTextColor(hintColor);
+        searchClearBtn.setTextColor(hintColor);
+    }
+
+    private void hideInlineSearch(boolean clearQuery) {
+        if (searchBar == null) return;
+        searchBar.setVisibility(View.GONE);
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        }
+        if (clearQuery) {
+            searchInput.setText("");
+            if (bloodView != null) {
+                bloodView.postEvent(EV_SEARCH_QUERY, new byte[0]);
+            }
+        }
     }
 
     @Override
@@ -168,6 +273,9 @@ public class BloodReadActivity extends Activity {
      */
     public int openBook(String docUriStr, String formatTag) {
         closeBook();
+        runOnUiThread(new Runnable() {
+            @Override public void run() { hideInlineSearch(false); }
+        });
         if (docUriStr == null || docUriStr.isEmpty() || formatTag == null) {
             return -1;
         }
@@ -495,34 +603,18 @@ public class BloodReadActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                final EditText input = new EditText(BloodReadActivity.this);
-                input.setSingleLine(true);
-                input.setHint("Filter by title...");
-                if (initialQuery != null && !initialQuery.isEmpty()) {
-                    input.setText(initialQuery);
-                    input.setSelection(initialQuery.length());
+                if (searchBar == null) return;
+                if (searchBar.getVisibility() == View.VISIBLE) {
+                    hideInlineSearch(false);
+                    return;
                 }
-                new AlertDialog.Builder(BloodReadActivity.this)
-                    .setTitle("Search")
-                    .setView(input)
-                    .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface dialog, int which) {
-                            String q = input.getText() != null ? input.getText().toString().trim() : "";
-                            if (bloodView != null) {
-                                bloodView.postEvent(EV_SEARCH_QUERY, q.getBytes(StandardCharsets.UTF_8));
-                            }
-                        }
-                    })
-                    .setNegativeButton("Clear", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface dialog, int which) {
-                            if (bloodView != null) {
-                                bloodView.postEvent(EV_SEARCH_QUERY, new byte[0]);
-                            }
-                        }
-                    })
-                    .show();
+                styleSearchBarForTheme(loadPrefInt("theme_mode", 0));
+                searchBar.setVisibility(View.VISIBLE);
+                searchInput.requestFocus();
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+                }
             }
         });
     }
