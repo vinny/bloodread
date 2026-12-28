@@ -23,6 +23,7 @@
 #define BLOODREAD_EV_JUMP_PAGE        1006
 
 #define MAX_TREE_ENTRIES 256
+#define MAX_TREES        8
 #define MAX_CRUMBS       12
 #define URI_CAP          512
 #define NAME_CAP         128
@@ -107,6 +108,8 @@ static float g_height_dp = 960.0f;
 
 static bool g_has_tree = false;
 static char g_tree_uri[URI_CAP];
+static char g_tree_uris[MAX_TREES][URI_CAP];
+static int32_t g_tree_count = 0;
 static Crumb g_crumbs[MAX_CRUMBS];
 static int32_t g_crumb_count = 0;
 
@@ -650,31 +653,93 @@ static void restore_last_book(void) {
 
 static void extract_folder_name(const char *uri, char *out, size_t out_cap);
 
+static void save_tree_uris(void) {
+    char packed[MAX_TREES * URI_CAP];
+    packed[0] = '\0';
+    for (int32_t i = 0; i < g_tree_count; i++) {
+        if (i > 0) strncat(packed, "\n", sizeof(packed) - strlen(packed) - 1);
+        strncat(packed, g_tree_uris[i], sizeof(packed) - strlen(packed) - 1);
+    }
+    save_pref_str("tree_uris", packed);
+    save_pref_str("tree_uri", (g_tree_count > 0) ? g_tree_uris[0] : "");
+}
+
+static bool add_tree_uri(const char *uri) {
+    if (!uri || uri[0] == '\0') return false;
+    for (int32_t i = 0; i < g_tree_count; i++) {
+        if (strcmp(g_tree_uris[i], uri) == 0) {
+            snprintf(g_tree_uri, URI_CAP, "%s", uri);
+            g_has_tree = true;
+            return false;
+        }
+    }
+    if (g_tree_count >= MAX_TREES) return false;
+    snprintf(g_tree_uris[g_tree_count], URI_CAP, "%s", uri);
+    g_tree_count++;
+    snprintf(g_tree_uri, URI_CAP, "%s", uri);
+    g_has_tree = true;
+    save_tree_uris();
+    return true;
+}
+
 static void restore_tree_uri(void) {
     if (!g_activity || !g_load_str_mid) return;
+    g_tree_count = 0;
+    g_has_tree = false;
     bool attached = false;
     JNIEnv *env = get_jni_env(&attached);
     if (!env) return;
-    jstring jkey = (*env)->NewStringUTF(env, "tree_uri");
+
+    jstring jkey = (*env)->NewStringUTF(env, "tree_uris");
     jstring jres = (jstring)(*env)->CallObjectMethod(env, g_activity, g_load_str_mid, jkey);
     (*env)->DeleteLocalRef(env, jkey);
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        jres = NULL;
-    }
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); jres = NULL; }
     if (jres) {
-        const char *uri = (*env)->GetStringUTFChars(env, jres, NULL);
-        if (uri && uri[0] != '\0') {
-            snprintf(g_tree_uri, URI_CAP, "%s", uri);
-            g_has_tree = true;
-            g_crumb_count = 1;
-            extract_folder_name(g_tree_uri, g_crumbs[0].name, NAME_CAP);
-            snprintf(g_crumbs[0].uri, URI_CAP, "%s", g_tree_uri);
+        const char *packed = (*env)->GetStringUTFChars(env, jres, NULL);
+        if (packed && packed[0] != '\0') {
+            const char *p = packed;
+            while (*p != '\0' && g_tree_count < MAX_TREES) {
+                const char *nl = strchr(p, '\n');
+                size_t len = nl ? (size_t)(nl - p) : strlen(p);
+                if (len > 0 && len < URI_CAP) {
+                    memcpy(g_tree_uris[g_tree_count], p, len);
+                    g_tree_uris[g_tree_count][len] = '\0';
+                    g_tree_count++;
+                }
+                if (!nl) break;
+                p = nl + 1;
+            }
         }
-        if (uri) (*env)->ReleaseStringUTFChars(env, jres, uri);
+        if (packed) (*env)->ReleaseStringUTFChars(env, jres, packed);
         (*env)->DeleteLocalRef(env, jres);
     }
+
+    /* Migrate legacy single tree_uri if tree_uris was empty. */
+    if (g_tree_count == 0) {
+        jstring jold_key = (*env)->NewStringUTF(env, "tree_uri");
+        jstring jold = (jstring)(*env)->CallObjectMethod(env, g_activity, g_load_str_mid, jold_key);
+        (*env)->DeleteLocalRef(env, jold_key);
+        if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); jold = NULL; }
+        if (jold) {
+            const char *uri = (*env)->GetStringUTFChars(env, jold, NULL);
+            if (uri && uri[0] != '\0') {
+                snprintf(g_tree_uris[0], URI_CAP, "%s", uri);
+                g_tree_count = 1;
+            }
+            if (uri) (*env)->ReleaseStringUTFChars(env, jold, uri);
+            (*env)->DeleteLocalRef(env, jold);
+        }
+    }
+
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+
+    if (g_tree_count > 0) {
+        snprintf(g_tree_uri, URI_CAP, "%s", g_tree_uris[0]);
+        g_has_tree = true;
+        g_crumb_count = 1;
+        extract_folder_name(g_tree_uri, g_crumbs[0].name, NAME_CAP);
+        snprintf(g_crumbs[0].uri, URI_CAP, "%s", g_tree_uri);
+    }
 }
 
 static void launch_search_dialog(void) {
@@ -768,17 +833,8 @@ static void format_size(uint64_t bytes, char *out, size_t out_cap) {
     }
 }
 
-static void refresh_current_folder(void) {
-    g_entry_count = 0;
-    g_scroll_y = 0.0f;
-    if (!g_has_tree || !g_activity || !g_list_tree_mid) return;
-
-    const char *folder_uri = (g_crumb_count > 1) ? g_crumbs[g_crumb_count - 1].uri : "";
-    bool attached = false;
-    JNIEnv *env = get_jni_env(&attached);
-    if (!env) return;
-
-    jstring jtree = (*env)->NewStringUTF(env, g_tree_uri);
+static void append_tree_entries(JNIEnv *env, const char *tree_uri, const char *folder_uri, bool include_dirs) {
+    jstring jtree = (*env)->NewStringUTF(env, tree_uri);
     jstring jfolder = (*env)->NewStringUTF(env, folder_uri);
     jstring jres = (jstring)(*env)->CallObjectMethod(env, g_activity, g_list_tree_mid, jtree, jfolder);
     (*env)->DeleteLocalRef(env, jtree);
@@ -786,38 +842,43 @@ static void refresh_current_folder(void) {
 
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionClear(env);
-        jres = NULL;
+        return;
     }
+    if (jres == NULL) return;
 
-    if (jres != NULL) {
-        const char *tsv = (*env)->GetStringUTFChars(env, jres, NULL);
-        if (tsv != NULL) {
-            const char *p = tsv;
-            while (*p != '\0' && g_entry_count < MAX_TREE_ENTRIES) {
-                const char *nl = strchr(p, '\n');
-                size_t line_len = nl ? (size_t)(nl - p) : strlen(p);
-                if (line_len > 0) {
-                    char line[1024];
-                    if (line_len >= sizeof(line)) line_len = sizeof(line) - 1;
-                    memcpy(line, p, line_len);
-                    line[line_len] = '\0';
+    const char *tsv = (*env)->GetStringUTFChars(env, jres, NULL);
+    if (tsv != NULL) {
+        const char *p = tsv;
+        while (*p != '\0' && g_entry_count < MAX_TREE_ENTRIES) {
+            const char *nl = strchr(p, '\n');
+            size_t line_len = nl ? (size_t)(nl - p) : strlen(p);
+            if (line_len > 0) {
+                char line[1024];
+                if (line_len >= sizeof(line)) line_len = sizeof(line) - 1;
+                memcpy(line, p, line_len);
+                line[line_len] = '\0';
 
-                    char *f0 = line;
-                    char *t1 = strchr(f0, '\t');
-                    if (t1) {
-                        *t1++ = '\0';
-                        char *t2 = strchr(t1, '\t');
-                        if (t2) {
-                            *t2++ = '\0';
-                            char *t3 = strchr(t2, '\t');
-                            if (t3) {
-                                *t3++ = '\0';
-                                char *t4 = strchr(t3, '\t');
-                                if (t4) {
-                                    *t4++ = '\0';
-                                    bool is_dir = (f0[0] == '1');
-                                    const char *fmt = is_dir ? "DIR" : detect_format_tag(t4);
-                                    if (is_dir || fmt != NULL) {
+                char *f0 = line;
+                char *t1 = strchr(f0, '\t');
+                if (t1) {
+                    *t1++ = '\0';
+                    char *t2 = strchr(t1, '\t');
+                    if (t2) {
+                        *t2++ = '\0';
+                        char *t3 = strchr(t2, '\t');
+                        if (t3) {
+                            *t3++ = '\0';
+                            char *t4 = strchr(t3, '\t');
+                            if (t4) {
+                                *t4++ = '\0';
+                                bool is_dir = (f0[0] == '1');
+                                const char *fmt = is_dir ? "DIR" : detect_format_tag(t4);
+                                if ((is_dir && include_dirs) || (!is_dir && fmt != NULL)) {
+                                    bool dup = false;
+                                    for (int32_t k = 0; k < g_entry_count; k++) {
+                                        if (strcmp(g_entries[k].uri, t3) == 0) { dup = true; break; }
+                                    }
+                                    if (!dup) {
                                         FolderEntry *e = &g_entries[g_entry_count++];
                                         memset(e, 0, sizeof(*e));
                                         e->is_dir = is_dir;
@@ -831,12 +892,32 @@ static void refresh_current_folder(void) {
                         }
                     }
                 }
-                if (!nl) break;
-                p = nl + 1;
             }
-            (*env)->ReleaseStringUTFChars(env, jres, tsv);
+            if (!nl) break;
+            p = nl + 1;
         }
-        (*env)->DeleteLocalRef(env, jres);
+        (*env)->ReleaseStringUTFChars(env, jres, tsv);
+    }
+    (*env)->DeleteLocalRef(env, jres);
+}
+
+static void refresh_current_folder(void) {
+    g_entry_count = 0;
+    g_scroll_y = 0.0f;
+    if (!g_has_tree || !g_activity || !g_list_tree_mid) return;
+
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+
+    if (g_in_library) {
+        /* Merge readable books from ALL granted SAF folders into the Library grid. */
+        for (int32_t t = 0; t < g_tree_count; t++) {
+            append_tree_entries(env, g_tree_uris[t], "", false);
+        }
+    } else {
+        const char *folder_uri = (g_crumb_count > 1) ? g_crumbs[g_crumb_count - 1].uri : "";
+        append_tree_entries(env, g_tree_uri, folder_uri, true);
     }
 
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
@@ -1668,14 +1749,14 @@ uint32_t blood_android_event(
             size_t n = text_len < URI_CAP - 1 ? text_len : URI_CAP - 1;
             memcpy(g_tree_uri, text, n);
             g_tree_uri[n] = '\0';
-            g_has_tree = true;
+            add_tree_uri(g_tree_uri);
             g_crumb_count = 1;
             extract_folder_name(g_tree_uri, g_crumbs[0].name, NAME_CAP);
             snprintf(g_crumbs[0].uri, URI_CAP, "%s", g_tree_uri);
-            save_pref_str("tree_uri", g_tree_uri);
             g_status_toast[0] = '\0';
             release_all_covers(handle);
             refresh_current_folder();
+            snprintf(g_status_toast, sizeof(g_status_toast), "%d folder(s) active", g_tree_count);
             g_dirty = true;
             return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
         }
@@ -1902,6 +1983,8 @@ uint32_t blood_android_event(
             if (g_has_tree && x >= g_width_dp - 116.0f) {
                 g_in_library = !g_in_library;
                 g_scroll_y = 0.0f;
+                release_all_covers(handle);
+                refresh_current_folder();
                 g_dirty = true;
                 return BLOOD_ANDROID_REQ_WANTS_FRAME;
             }
