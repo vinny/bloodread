@@ -926,9 +926,12 @@ static void render_reader_frame(uint64_t handle) {
     float w = g_width_dp;
     float h = g_height_dp;
     float pad = 16.0f;
-    uint32_t reader_bg = (g_theme_mode == 0) ? 0x111113u : ((g_theme_mode == 1) ? 0x0D0E10u : 0x000000u);
+    bool is_epub = (strcmp(g_book_fmt, "EPUB") == 0);
+    uint32_t reader_bg = is_epub
+        ? bloodread_palette_bg(g_theme_mode)
+        : ((g_theme_mode == 0) ? 0x111113u : ((g_theme_mode == 1) ? 0x0D0E10u : 0x000000u));
     uint32_t accent = bloodread_palette_accent(g_theme_mode);
-    uint32_t fg = 0xF2F2F3u;
+    uint32_t fg = is_epub ? bloodread_palette_text(g_theme_mode) : 0xF2F2F3u;
 
     QuadInst quads[24];
     ImageInst images[8];
@@ -991,9 +994,11 @@ static void render_reader_frame(uint64_t handle) {
         float pill_h = 20.0f;
         float pill_x = g_reader_rtl ? 10.0f : (w - pill_w - 10.0f);
         float pill_y = h - pill_h - 6.0f;
-        quads[qn++] = make_quad_alpha(pill_x, pill_y, pill_w, pill_h, 6.0f, reader_bg, 0.72f);
+        uint32_t pill_bg = is_epub ? bloodread_palette_surface(g_theme_mode) : reader_bg;
+        uint32_t pill_fg = is_epub ? bloodread_palette_text(g_theme_mode) : 0xE4E4E7u;
+        quads[qn++] = make_quad_alpha(pill_x, pill_y, pill_w, pill_h, 6.0f, pill_bg, 0.72f);
         toff = append_text(text_buf, &tcur, sizeof(text_buf), counter, &tlen);
-        TextRun cr = make_text(pill_x, pill_y + 3.0f, pill_w, 14.0f, toff, tlen, 11.0f, 1u, 1u, 0xE4E4E7u);
+        TextRun cr = make_text(pill_x, pill_y + 3.0f, pill_w, 14.0f, toff, tlen, 11.0f, 1u, 1u, pill_fg);
         runs[rn++] = cr;
     }
 
