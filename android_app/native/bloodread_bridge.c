@@ -21,7 +21,7 @@
 #define BLOODREAD_EV_VOL_PREV         1004
 #define BLOODREAD_EV_SEARCH_QUERY     1005
 
-#define MAX_TREE_ENTRIES 64
+#define MAX_TREE_ENTRIES 256
 #define MAX_CRUMBS       12
 #define URI_CAP          512
 #define NAME_CAP         128
@@ -1568,6 +1568,9 @@ uint32_t blood_android_event(
         if (g_in_reader && !g_quick_sheet && (g_zoom > 1.02f || g_fit_mode == 1)) {
             return BLOOD_ANDROID_REQ_CAPTURE;
         }
+        if (!g_in_reader && g_has_tree && g_down_y > HEADER_H) {
+            return BLOOD_ANDROID_REQ_CAPTURE;
+        }
         return 0u;
     }
 
@@ -1596,7 +1599,23 @@ uint32_t blood_android_event(
         float dy = g_last_touch_y - y;
         if (fabsf(y - g_down_y) > 8.0f) g_did_drag = true;
         if (g_did_drag) {
-            float max_scroll = (float)g_entry_count * (ROW_H + ROW_GAP) - (g_height_dp - HEADER_H - CRUMB_H - 64.0f);
+            float list_top = HEADER_H + (g_in_library ? 56.0f : (CRUMB_H + 8.0f));
+            if (g_has_last_book) list_top += 86.0f;
+            float visible_h = g_height_dp - list_top - 48.0f;
+            float content_h = 0.0f;
+            if (g_in_library) {
+                int32_t lib_idx[MAX_TREE_ENTRIES];
+                int32_t lib_count = collect_library_indices(lib_idx);
+                int32_t rows = (lib_count + 2) / 3;
+                float gap = 12.0f;
+                float cover_w = (g_width_dp - 32.0f - gap * 2.0f) / 3.0f;
+                float cover_h = cover_w * 1.5f;
+                float cell_h = cover_h + 40.0f;
+                content_h = (float)rows * (cell_h + 12.0f);
+            } else {
+                content_h = (float)g_entry_count * (ROW_H + ROW_GAP);
+            }
+            float max_scroll = content_h - visible_h;
             if (max_scroll < 0.0f) max_scroll = 0.0f;
             g_scroll_y += dy;
             if (g_scroll_y < 0.0f) g_scroll_y = 0.0f;
