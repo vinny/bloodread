@@ -40,3 +40,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `Fit height` mode now scales wide pages to fit within both axes (`min(w/tw, h/th)`) so edges are no longer clipped.
+- `EPUB` pagination now measures real `StaticLayout` line heights instead of a fixed character estimate, eliminating cut-off trailing lines across pages.

@@ -388,8 +388,8 @@ public class BloodReadActivity extends Activity {
                     page.close();
                 }
             } else if (activeIsEpub && pageIndex < epubPages.size()) {
-                int w = Math.min(maxW, 900);
-                int h = Math.min(maxH, 1600);
+                int w = 900;
+                int h = 1600;
                 int padX = Math.round(w * 0.08f);
                 int padY = Math.round(h * 0.07f);
                 int theme = loadPrefInt("theme_mode", 0);
@@ -1012,26 +1012,44 @@ public class BloodReadActivity extends Activity {
                 Collections.sort(chapterPaths, String.CASE_INSENSITIVE_ORDER);
             }
 
-            // Extract plain text and split into readable ~750-char pages.
-            final int CHARS_PER_PAGE = 750;
+            // Paginate each chapter by real StaticLayout line heights so zero lines are ever cut off.
+            final int pageW = 900;
+            final int pageH = 1600;
+            final int padX = Math.round(pageW * 0.08f);
+            final int padY = Math.round(pageH * 0.07f);
+            final int contentW = pageW - padX * 2;
+            final int contentH = pageH - padY * 2;
+
+            TextPaint measurePaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+            measurePaint.setTextSize(Math.max(24f, pageW * 0.044f));
+
             for (String path : chapterPaths) {
                 ZipEntry e = zip.getEntry(path);
                 if (e == null) continue;
                 String html = new String(readAllBytes(zip.getInputStream(e)), StandardCharsets.UTF_8);
                 String text = stripHtmlToText(html);
                 if (text.isEmpty()) continue;
-                int start = 0;
-                while (start < text.length()) {
-                    int end = Math.min(text.length(), start + CHARS_PER_PAGE);
-                    if (end < text.length()) {
-                        int nl = text.lastIndexOf('\n', end);
-                        int sp = text.lastIndexOf(' ', end);
-                        if (nl > start + 300) end = nl;
-                        else if (sp > start + 300) end = sp;
+
+                StaticLayout layout = StaticLayout.Builder
+                    .obtain(text, 0, text.length(), measurePaint, contentW)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(6f, 1.28f)
+                    .build();
+
+                int lineCount = layout.getLineCount();
+                int firstLine = 0;
+                while (firstLine < lineCount) {
+                    int pageTopY = layout.getLineTop(firstLine);
+                    int lastLine = firstLine;
+                    while (lastLine + 1 < lineCount
+                        && (layout.getLineBottom(lastLine + 1) - pageTopY) <= contentH) {
+                        lastLine++;
                     }
-                    String chunk = text.substring(start, end).trim();
+                    int startIdx = layout.getLineStart(firstLine);
+                    int endIdx = layout.getLineEnd(lastLine);
+                    String chunk = text.substring(startIdx, endIdx).trim();
                     if (!chunk.isEmpty()) pages.add(chunk);
-                    start = end;
+                    firstLine = lastLine + 1;
                 }
             }
         } catch (Exception e) {
