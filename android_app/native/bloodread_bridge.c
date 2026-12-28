@@ -941,29 +941,22 @@ static void render_reader_frame(uint64_t handle) {
     if (g_page_uploaded && g_page_tex_w > 0 && g_page_tex_h > 0) {
         float scale;
         if (g_fit_mode == 0) {
-            /* Fit width */
+            /* Fit width: fill screen width cleanly. */
             scale = w / (float)g_page_tex_w;
         } else if (g_fit_mode == 1) {
-            /* Fit height (clamped so wide pages are never clipped horizontally) */
-            scale = fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h);
+            /* Fit height: fill screen height (pan horizontally when wider than screen). */
+            scale = h / (float)g_page_tex_h;
         } else {
-            /* Original (fit inside viewport without upscaling) */
-            scale = fminf(1.0f, fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h));
+            /* Original: fit entire page inside viewport with zero clipping. */
+            scale = fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h);
         }
         float dw = (float)g_page_tex_w * scale * g_zoom;
         float dh = (float)g_page_tex_h * scale * g_zoom;
         float dx = (w - dw) * 0.5f + g_pan_x;
         float dy = (h - dh) * 0.5f + g_pan_y;
 
-        float img_clip_top = g_reader_overlay ? 92.0f : 0.0f;
-        float img_clip_bot = h;
-        if (g_reader_overlay) {
-            if (g_quick_sheet) {
-                img_clip_bot = h - 336.0f - 44.0f;
-            } else {
-                img_clip_bot = h - 84.0f - 44.0f;
-            }
-        }
+        float img_clip_top = g_reader_overlay ? 95.0f : 3.0f;
+        float img_clip_bot = (g_reader_overlay && g_quick_sheet) ? (h - 336.0f - 44.0f) : h;
         float img_clip_h = img_clip_bot - img_clip_top;
         if (img_clip_h < 0.0f) img_clip_h = 0.0f;
 
@@ -977,6 +970,26 @@ static void render_reader_frame(uint64_t handle) {
         mn++;
     }
 
+    /* Always-visible thin crimson progress bar glued to top (or right below overlay header). */
+    float bar_y = g_reader_overlay ? 92.0f : 0.0f;
+    float frac = (g_book_total_pages > 0)
+        ? ((float)(g_book_page + 1) / (float)g_book_total_pages)
+        : 0.0f;
+    quads[qn++] = make_quad(0.0f, bar_y, w, 3.0f, 0.0f, 0x2A2D32u);
+    quads[qn++] = make_quad(0.0f, bar_y, w * frac, 3.0f, 0.0f, accent);
+
+    /* Discreet page counter in the bottom corner following LTR (right) / RTL (left). */
+    if (!g_quick_sheet) {
+        char counter[48];
+        snprintf(counter, sizeof(counter), "%d / %d", g_book_page + 1, g_book_total_pages);
+        uint8_t c_align = g_reader_rtl ? 0u : 2u;
+        float c_x = g_reader_rtl ? 12.0f : (w - 88.0f);
+        toff = append_text(text_buf, &tcur, sizeof(text_buf), counter, &tlen);
+        TextRun cr = make_text(c_x, h - 26.0f, 76.0f, 18.0f, toff, tlen, 11.0f, 1u, c_align, 0xD4D4D8u);
+        cr.rgba[3] = 190u;
+        runs[rn++] = cr;
+    }
+
     if (g_reader_overlay) {
         quads[qn++] = make_quad_alpha(0.0f, 0.0f, w, 92.0f, 0.0f, reader_bg, 0.90f);
 
@@ -988,23 +1001,7 @@ static void render_reader_frame(uint64_t handle) {
         toff = append_text(text_buf, &tcur, sizeof(text_buf), g_book_title, &tlen);
         runs[rn++] = make_text(pad + 38.0f, 46.0f, w - pad * 2.0f - 82.0f, 24.0f, toff, tlen, 15.0f, 1u, 0u, fg);
 
-        if (!g_quick_sheet) {
-            float bar_h = 84.0f;
-            float bar_y = h - bar_h - 44.0f;
-            quads[qn++] = make_quad_alpha(0.0f, bar_y, w, bar_h + 44.0f, 0.0f, reader_bg, 0.90f);
-
-            float track_w = w - pad * 2.0f;
-            float frac = (g_book_total_pages > 0)
-                ? ((float)(g_book_page + 1) / (float)g_book_total_pages)
-                : 0.0f;
-            quads[qn++] = make_quad(pad, bar_y + 18.0f, track_w, 3.0f, 2.0f, 0x2A2D32u);
-            quads[qn++] = make_quad(pad, bar_y + 18.0f, track_w * frac, 3.0f, 2.0f, accent);
-
-            char counter[48];
-            snprintf(counter, sizeof(counter), "%d / %d", g_book_page + 1, g_book_total_pages);
-            toff = append_text(text_buf, &tcur, sizeof(text_buf), counter, &tlen);
-            runs[rn++] = make_text(pad, bar_y + 34.0f, track_w, 24.0f, toff, tlen, 14.0f, 1u, 1u, fg);
-        } else {
+        if (g_quick_sheet) {
             /* Quick Settings bottom sheet: 3 sections (Display, System, Cache & Reset). */
             uint32_t sheet_bg = bloodread_palette_surface(g_theme_mode);
             uint32_t elevated = (g_theme_mode == 0) ? 0xF0EDE6u : ((g_theme_mode == 1) ? 0x24272Bu : 0x141418u);
@@ -1559,13 +1556,13 @@ uint32_t blood_android_event(
         g_last_touch_x = (float)a / 16.0f;
         g_down_y = (float)b / 16.0f;
         g_last_touch_y = g_down_y;
-        if (g_in_reader && !g_quick_sheet && g_zoom > 1.02f) {
+        if (g_in_reader && !g_quick_sheet && (g_zoom > 1.02f || g_fit_mode == 1)) {
             return BLOOD_ANDROID_REQ_CAPTURE;
         }
         return 0u;
     }
 
-    if (kind == BLOOD_ANDROID_EV_MOVE && g_pointer_down && g_in_reader && !g_quick_sheet && g_zoom > 1.02f) {
+    if (kind == BLOOD_ANDROID_EV_MOVE && g_pointer_down && g_in_reader && !g_quick_sheet && (g_zoom > 1.02f || g_fit_mode == 1)) {
         float x = (float)a / 16.0f;
         float y = (float)b / 16.0f;
         float dx = x - g_last_touch_x;
@@ -1573,8 +1570,8 @@ uint32_t blood_android_event(
         if (fabsf(dx) > 4.0f || fabsf(dy) > 4.0f) g_did_drag = true;
         g_pan_x += dx;
         g_pan_y += dy;
-        float lim_x = g_width_dp * (g_zoom - 1.0f) * 0.6f;
-        float lim_y = g_height_dp * (g_zoom - 1.0f) * 0.6f;
+        float lim_x = g_width_dp * 0.8f * g_zoom;
+        float lim_y = g_height_dp * 0.6f * g_zoom;
         if (g_pan_x > lim_x) g_pan_x = lim_x;
         if (g_pan_x < -lim_x) g_pan_x = -lim_x;
         if (g_pan_y > lim_y) g_pan_y = lim_y;
@@ -1639,6 +1636,9 @@ uint32_t blood_android_event(
                     int32_t i = (int32_t)((x - pad) / (chip_w3 + 8.0f));
                     if (i >= 0 && i < 3) {
                         g_fit_mode = i;
+                        g_pan_x = 0.0f;
+                        g_pan_y = 0.0f;
+                        g_zoom = 1.0f;
                         save_pref_int("fit_mode", g_fit_mode);
                         g_dirty = true;
                         return BLOOD_ANDROID_REQ_WANTS_FRAME;

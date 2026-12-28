@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Kept format scope lean (`CBZ/ZIP` + `ComicInfo.xml`, `PDF`, and `EPUB`); dropped `CBR/RAR` and `CB7/7Z` from the roadmap.
 - Added a crisp 8-icon anti-aliased vector sprite atlas (`arrow-left`, `settings`, `sun`, `moon`, `oled`, `folder`, `search`, `grid`) tinted via GPU `ImageInst.tint` across `Library`, `Folders`, `Reader`, and `Quick Settings` (`434,654 B` APK, `346 ms` cold start).
 - Expanded the icon atlas to 10 icons and replaced `Change` in `Folders` with `Sync` (re-scans the active folder for new files) and `Change folder` icons (`434,654 B` APK, `218 ms` cold start).
+- Moved the reader's thin crimson progress bar to stay permanently at the top (below the title when the overlay is open), replaced the heavy bottom bar with a discreet page counter in the corner matching `LTR` (right) / `RTL` (left), and added a green check icon for `Done` in `Quick Settings` (`434,654 B` APK, `256 ms` cold start).
 - Enabled true immersive fullscreen inside the `Reader` (hiding Android status and navigation bars via `WindowInsetsController`) and restored them on exit.
 
 ### Fixed
