@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced the search popup dialog with a themed inline search bar directly inside the screen with live keystroke filtering (`TextWatcher`) and an inline `×` clear/close button (`430,558 B` APK, `289 ms` cold start on moto g85 5G).
 - Kept format scope lean (`CBZ/ZIP` + `ComicInfo.xml`, `PDF`, and `EPUB`); dropped `CBR/RAR` and `CB7/7Z` from the roadmap.
 - Added a crisp 8-icon anti-aliased vector sprite atlas (`arrow-left`, `settings`, `sun`, `moon`, `oled`, `folder`, `search`, `grid`) tinted via GPU `ImageInst.tint` across `Library`, `Folders`, `Reader`, and `Quick Settings` (`434,654 B` APK, `346 ms` cold start).
+- Expanded the icon atlas to 10 icons and replaced `Change` in `Folders` with `Sync` (re-scans the active folder for new files) and `Change folder` icons (`434,654 B` APK, `218 ms` cold start).
 - Enabled true immersive fullscreen inside the `Reader` (hiding Android status and navigation bars via `WindowInsetsController`) and restored them on exit.
 
 ### Fixed

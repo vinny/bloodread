@@ -684,10 +684,11 @@ public class BloodReadActivity extends Activity {
      *   0: arrow-left (Back)    1: settings (Gear)   2: sun (Light)
      *   3: moon (Dark)          4: circle-dot (OLED) 5: folder
      *   6: search               7: grid (Library)
+     *   8: sync (refresh-cw)    9: change-folder (folder-plus)
      */
     public byte[] buildIconAtlas() {
         final int cell = 64;
-        final int count = 8;
+        final int count = 10;
         Bitmap bmp = Bitmap.createBitmap(cell * count, cell, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         c.drawColor(Color.TRANSPARENT);
@@ -793,6 +794,35 @@ public class BloodReadActivity extends Activity {
             c.drawRoundRect(ox + 35, 15, ox + 49, 29, 3, 3, p);
             c.drawRoundRect(ox + 15, 35, ox + 29, 49, 3, 3, p);
             c.drawRoundRect(ox + 35, 35, ox + 49, 49, 3, 3, p);
+        }
+
+        // 8: sync (refresh circular arrow)
+        {
+            float ox = 8 * cell;
+            android.graphics.RectF oval = new android.graphics.RectF(ox + 16, 16, ox + 48, 48);
+            c.drawArc(oval, -35, 290, false, p);
+            Path ah = new Path();
+            ah.moveTo(ox + 42, 13);
+            ah.lineTo(ox + 46, 24);
+            ah.lineTo(ox + 35, 23);
+            c.drawPath(ah, p);
+        }
+
+        // 9: change folder (folder with small plus)
+        {
+            float ox = 9 * cell;
+            Path f = new Path();
+            f.moveTo(ox + 14, 24);
+            f.lineTo(ox + 14, 46);
+            f.lineTo(ox + 50, 46);
+            f.lineTo(ox + 50, 24);
+            f.lineTo(ox + 32, 24);
+            f.lineTo(ox + 26, 18);
+            f.lineTo(ox + 14, 18);
+            f.close();
+            c.drawPath(f, p);
+            c.drawLine(ox + 32, 30, ox + 32, 40, p);
+            c.drawLine(ox + 27, 35, ox + 37, 35, p);
         }
 
         ByteBuffer bb = ByteBuffer.allocate(bmp.getByteCount());

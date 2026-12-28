@@ -320,11 +320,11 @@ static void ensure_icon_atlas(uint64_t handle) {
     }
     if (jbytes != NULL) {
         jsize len = (*env)->GetArrayLength(env, jbytes);
-        if (len == 512 * 64 * 4) {
+        if (len == 640 * 64 * 4) {
             jbyte *ptr = (*env)->GetByteArrayElements(env, jbytes, NULL);
             if (ptr != NULL) {
                 uint64_t id = blood_ui_image(
-                    handle, 0u, (const uint8_t *)ptr, (uint64_t)len, 512u, 64u);
+                    handle, 0u, (const uint8_t *)ptr, (uint64_t)len, 640u, 64u);
                 (*env)->ReleaseByteArrayElements(env, jbytes, ptr, JNI_ABORT);
                 if (id > 0u) g_icon_atlas_id = (uint32_t)id;
             }
@@ -337,8 +337,8 @@ static void ensure_icon_atlas(uint64_t handle) {
 static ImageInst make_icon(int32_t icon_idx, float x, float y, float size, uint32_t rgb) {
     ImageInst m;
     memset(&m, 0, sizeof(m));
-    float u0 = (float)icon_idx / 8.0f;
-    float u1 = (float)(icon_idx + 1) / 8.0f;
+    float u0 = (float)icon_idx / 10.0f;
+    float u1 = (float)(icon_idx + 1) / 10.0f;
     m.rect = (blood_f32x4){ x, y, size, size };
     m.clip = (blood_f32x4){ 0.0f, 0.0f, g_width_dp, g_height_dp };
     m.uv = (blood_f32x4){ u0, 0.0f, u1, 1.0f };
@@ -1226,8 +1226,11 @@ static void render_frame(uint64_t handle) {
             toff = append_text(text_buf, &tcur, sizeof(text_buf), crumb_line, &tlen);
             runs[rn++] = make_text(pad, HEADER_H + 10.0f, w - 120.0f, 20.0f, toff, tlen, 12.0f, 1u, 0u, text_secondary);
 
-            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Change", &tlen);
-            runs[rn++] = make_text(w - 84.0f, HEADER_H + 10.0f, 68.0f, 20.0f, toff, tlen, 12.0f, 1u, 2u, accent);
+            if (g_icon_atlas_id != 0u) {
+                /* Sync icon (8) + Change folder icon (9) */
+                images[mn++] = make_icon(8, w - pad - 58.0f, HEADER_H + 8.0f, 20.0f, text_secondary);
+                images[mn++] = make_icon(9, w - pad - 22.0f, HEADER_H + 8.0f, 20.0f, accent);
+            }
             list_top = HEADER_H + CRUMB_H + 8.0f;
         }
 
@@ -1753,9 +1756,18 @@ uint32_t blood_android_event(
 
         float list_top = HEADER_H + 12.0f;
         if (!g_in_library) {
-            if (y >= HEADER_H && y <= HEADER_H + CRUMB_H && x >= g_width_dp - 96.0f) {
-                launch_folder_picker();
-                return 0u;
+            if (y >= HEADER_H && y <= HEADER_H + CRUMB_H + 6.0f) {
+                if (x >= g_width_dp - 52.0f) {
+                    launch_folder_picker();
+                    return 0u;
+                }
+                if (x >= g_width_dp - 96.0f) {
+                    release_all_covers(handle);
+                    refresh_current_folder();
+                    snprintf(g_status_toast, sizeof(g_status_toast), "Folder synced (%d items)", g_entry_count);
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                }
             }
             list_top = HEADER_H + CRUMB_H + 8.0f;
         }
