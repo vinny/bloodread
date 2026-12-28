@@ -19,8 +19,9 @@ jobs:
         run: |
           curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o /tmp/blood.tar.gz
           mkdir -p "$HOME/.blood"
-          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood" --strip-components=1
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood"
+          BLOOD_BIN="$(dirname "$(find "$HOME/.blood" -name blood -type f -executable | head -n1)")"
+          echo "$BLOOD_BIN" >> "$GITHUB_PATH"
 
       - name: Check and test core Blood package
         run: |

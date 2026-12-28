@@ -6,6 +6,13 @@
 
 Lightweight Android reader for manga, comics (`CBZ/ZIP` + `ComicInfo.xml`), PDFs, and EPUBs built with [Blood](https://github.com/anomalyco/blood) and [blood-android-fs](https://github.com/vinny/blood-android-fs).
 
+## Download
+
+Grab the latest signed `arm64-v8a` APK from the [Releases page](https://github.com/vinny/bloodread/releases/latest).
+
+1. Download `bloodread.apk` from the latest release.
+2. Open it on your Android device (API 28+, `arm64-v8a`) and allow installing from unknown sources if prompted.
+
 ## What it aims to do
 
 - Read straight from user-granted folders via Android's Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) without scanning the whole device.
