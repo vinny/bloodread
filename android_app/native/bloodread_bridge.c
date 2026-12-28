@@ -87,6 +87,9 @@ static jmethodID g_cover_mid = NULL;
 static jmethodID g_cover_w_mid = NULL;
 static jmethodID g_cover_h_mid = NULL;
 static jmethodID g_search_mid = NULL;
+static jmethodID g_fullscreen_mid = NULL;
+static jmethodID g_icon_atlas_mid = NULL;
+static uint32_t g_icon_atlas_id = 0u;
 static int32_t g_cached_covers = 0;
 
 static int32_t g_theme_mode = 0; /* 0=Light, 1=Dark, 2=OLED */
@@ -287,10 +290,62 @@ static void cache_activity_methods(void) {
     g_cover_w_mid = (*env)->GetMethodID(env, cls, "getLastCoverWidth", "()I");
     g_cover_h_mid = (*env)->GetMethodID(env, cls, "getLastCoverHeight", "()I");
     g_search_mid = (*env)->GetMethodID(env, cls, "openSearchDialog", "(Ljava/lang/String;)V");
+    g_fullscreen_mid = (*env)->GetMethodID(env, cls, "setImmersiveFullscreen", "(Z)V");
+    g_icon_atlas_mid = (*env)->GetMethodID(env, cls, "buildIconAtlas", "()[B");
     (*env)->DeleteLocalRef(env, cls);
 
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void apply_immersive_fullscreen(bool enabled) {
+    if (!g_activity || !g_fullscreen_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    (*env)->CallVoidMethod(env, g_activity, g_fullscreen_mid, (jboolean)(enabled ? JNI_TRUE : JNI_FALSE));
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void ensure_icon_atlas(uint64_t handle) {
+    if (g_icon_atlas_id != 0u || !g_activity || !g_icon_atlas_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    jbyteArray jbytes = (jbyteArray)(*env)->CallObjectMethod(env, g_activity, g_icon_atlas_mid);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        jbytes = NULL;
+    }
+    if (jbytes != NULL) {
+        jsize len = (*env)->GetArrayLength(env, jbytes);
+        if (len == 512 * 64 * 4) {
+            jbyte *ptr = (*env)->GetByteArrayElements(env, jbytes, NULL);
+            if (ptr != NULL) {
+                uint64_t id = blood_ui_image(
+                    handle, 0u, (const uint8_t *)ptr, (uint64_t)len, 512u, 64u);
+                (*env)->ReleaseByteArrayElements(env, jbytes, ptr, JNI_ABORT);
+                if (id > 0u) g_icon_atlas_id = (uint32_t)id;
+            }
+        }
+        (*env)->DeleteLocalRef(env, jbytes);
+    }
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static ImageInst make_icon(int32_t icon_idx, float x, float y, float size, uint32_t rgb) {
+    ImageInst m;
+    memset(&m, 0, sizeof(m));
+    float u0 = (float)icon_idx / 8.0f;
+    float u1 = (float)(icon_idx + 1) / 8.0f;
+    m.rect = (blood_f32x4){ x, y, size, size };
+    m.clip = (blood_f32x4){ 0.0f, 0.0f, g_width_dp, g_height_dp };
+    m.uv = (blood_f32x4){ u0, 0.0f, u1, 1.0f };
+    m.tint = hex_to_f16_rgba(rgb, 1.0f);
+    m.image = g_icon_atlas_id;
+    m.flags = 0u;
+    return m;
 }
 
 static void apply_keep_screen_on(bool on) {
@@ -762,6 +817,7 @@ static void open_book_by_fields(const char *uri, const char *name, const char *f
         snprintf(g_book_uri, sizeof(g_book_uri), "%s", uri);
         snprintf(g_book_fmt, sizeof(g_book_fmt), "%s", fmt);
         save_book_progress();
+        apply_immersive_fullscreen(true);
         __android_log_print(ANDROID_LOG_INFO, TAG, "opened %s (%s): page %d/%d", name, fmt, saved_page + 1, pages);
     } else if (pages == -2) {
         snprintf(g_status_toast, sizeof(g_status_toast), "This file is password-protected.");
@@ -779,6 +835,7 @@ static void open_selected_book(const FolderEntry *e) {
 static void close_active_book(uint64_t handle) {
     if (g_in_reader) {
         save_book_progress();
+        apply_immersive_fullscreen(false);
     }
     if (g_page_image_id != 0u) {
         blood_ui_image_release(handle, (uint64_t)g_page_image_id);
@@ -863,6 +920,7 @@ static uint32_t append_text(char *buf, uint32_t *cursor, uint32_t cap, const cha
 }
 
 static void render_reader_frame(uint64_t handle) {
+    ensure_icon_atlas(handle);
     upload_pending_page(handle);
 
     float w = g_width_dp;
@@ -873,7 +931,7 @@ static void render_reader_frame(uint64_t handle) {
     uint32_t fg = 0xF2F2F3u;
 
     QuadInst quads[24];
-    ImageInst images[1];
+    ImageInst images[8];
     TextRun runs[24];
     char text_buf[1024];
     uint32_t qn = 0, mn = 0, rn = 0, tcur = 0, tlen = 0, toff = 0;
@@ -886,8 +944,8 @@ static void render_reader_frame(uint64_t handle) {
             /* Fit width */
             scale = w / (float)g_page_tex_w;
         } else if (g_fit_mode == 1) {
-            /* Fit height */
-            scale = h / (float)g_page_tex_h;
+            /* Fit height (clamped so wide pages are never clipped horizontally) */
+            scale = fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h);
         } else {
             /* Original (fit inside viewport without upscaling) */
             scale = fminf(1.0f, fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h));
@@ -922,14 +980,13 @@ static void render_reader_frame(uint64_t handle) {
     if (g_reader_overlay) {
         quads[qn++] = make_quad_alpha(0.0f, 0.0f, w, 92.0f, 0.0f, reader_bg, 0.90f);
 
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), "< Back", &tlen);
-        runs[rn++] = make_text(pad, 48.0f, 72.0f, 28.0f, toff, tlen, 15.0f, 1u, 0u, fg);
+        if (g_icon_atlas_id != 0u && mn < 8) {
+            images[mn++] = make_icon(0, pad, 44.0f, 24.0f, fg);       /* arrow-left */
+            images[mn++] = make_icon(1, w - pad - 24.0f, 44.0f, 24.0f, accent); /* settings gear */
+        }
 
         toff = append_text(text_buf, &tcur, sizeof(text_buf), g_book_title, &tlen);
-        runs[rn++] = make_text(pad + 76.0f, 48.0f, w - pad * 2.0f - 160.0f, 28.0f, toff, tlen, 15.0f, 1u, 0u, fg);
-
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), "Settings", &tlen);
-        runs[rn++] = make_text(w - 88.0f, 48.0f, 72.0f, 28.0f, toff, tlen, 14.0f, 1u, 2u, accent);
+        runs[rn++] = make_text(pad + 38.0f, 46.0f, w - pad * 2.0f - 82.0f, 24.0f, toff, tlen, 15.0f, 1u, 0u, fg);
 
         if (!g_quick_sheet) {
             float bar_h = 84.0f;
@@ -1005,8 +1062,11 @@ static void render_reader_frame(uint64_t handle) {
                 float cx = pad + (float)i * (chip_w3 + 8.0f);
                 bool active = (g_theme_mode == i);
                 quads[qn++] = make_quad(cx, y, chip_w3, 36.0f, 8.0f, active ? accent_soft : elevated);
+                if (g_icon_atlas_id != 0u && mn < 8) {
+                    images[mn++] = make_icon(2 + i, cx + 10.0f, y + 9.0f, 18.0f, active ? accent : txt_sec);
+                }
                 toff = append_text(text_buf, &tcur, sizeof(text_buf), th_labels[i], &tlen);
-                runs[rn++] = make_text(cx, y + 10.0f, chip_w3, 16.0f, toff, tlen, 12.0f, 1u, 1u, active ? accent : txt_sec);
+                runs[rn++] = make_text(cx + 26.0f, y + 10.0f, chip_w3 - 30.0f, 16.0f, toff, tlen, 12.0f, 1u, 1u, active ? accent : txt_sec);
             }
             y += 44.0f;
 
@@ -1087,6 +1147,7 @@ static int32_t collect_library_indices(int32_t out_idx[MAX_TREE_ENTRIES]) {
 }
 
 static void render_frame(uint64_t handle) {
+    ensure_icon_atlas(handle);
     if (g_in_reader) {
         render_reader_frame(handle);
         return;
@@ -1104,7 +1165,7 @@ static void render_frame(uint64_t handle) {
     uint32_t white = 0xFFFFFFu;
 
     static QuadInst quads[MAX_TREE_ENTRIES + 8];
-    static ImageInst images[MAX_CACHED_COVERS + 4];
+    static ImageInst images[MAX_CACHED_COVERS + 8];
     static TextRun runs[MAX_TREE_ENTRIES * 2 + 12];
     static char text_buf[16384];
     uint32_t qn = 0, mn = 0, rn = 0, tcur = 0, tlen = 0, toff = 0;
@@ -1123,8 +1184,9 @@ static void render_frame(uint64_t handle) {
         toff = append_text(text_buf, &tcur, sizeof(text_buf), "Library", &tlen);
         runs[rn++] = make_text(pad, 48.0f, w - pad * 2.0f, 32.0f, toff, tlen, 22.0f, 2u, 0u, text_primary);
 
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), theme_label, &tlen);
-        runs[rn++] = make_text(pad, 48.0f, w - pad * 2.0f, 32.0f, toff, tlen, 14.0f, 1u, 2u, accent);
+        if (g_icon_atlas_id != 0u) {
+            images[mn++] = make_icon(2 + (g_theme_mode % 3), w - pad - 24.0f, 48.0f, 24.0f, accent);
+        }
 
         toff = append_text(text_buf, &tcur, sizeof(text_buf), "No folders added yet.", &tlen);
         runs[rn++] = make_text(pad, (h * 0.5f) - 28.0f, w - pad * 2.0f, 24.0f, toff, tlen, 14.0f, 0u, 1u, text_primary);
@@ -1134,17 +1196,21 @@ static void render_frame(uint64_t handle) {
     } else {
         const char *left_label = g_in_library
             ? "Library"
-            : ((g_crumb_count > 1) ? "< Back" : "Folders");
+            : ((g_crumb_count > 1) ? "Back" : "Folders");
+        float title_x = pad;
+        if (!g_in_library && g_crumb_count > 1 && g_icon_atlas_id != 0u) {
+            images[mn++] = make_icon(0, pad, 48.0f, 24.0f, text_primary);
+            title_x = pad + 32.0f;
+        }
         toff = append_text(text_buf, &tcur, sizeof(text_buf), left_label, &tlen);
-        runs[rn++] = make_text(pad, 48.0f, w - 180.0f, 32.0f, toff, tlen,
+        runs[rn++] = make_text(title_x, 48.0f, w - 180.0f, 32.0f, toff, tlen,
             (!g_in_library && g_crumb_count > 1) ? 16.0f : 22.0f, 2u, 0u, text_primary);
 
-        const char *toggle_lbl = g_in_library ? "Folders" : "Library";
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), toggle_lbl, &tlen);
-        runs[rn++] = make_text(w - 160.0f, 48.0f, 76.0f, 32.0f, toff, tlen, 14.0f, 1u, 2u, text_secondary);
-
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), theme_label, &tlen);
-        runs[rn++] = make_text(w - 76.0f, 48.0f, 60.0f, 32.0f, toff, tlen, 14.0f, 1u, 2u, accent);
+        if (g_icon_atlas_id != 0u) {
+            /* Folders/Library toggle icon + theme icon (Sun / Moon / OLED). */
+            images[mn++] = make_icon(g_in_library ? 5 : 7, w - pad - 68.0f, 48.0f, 24.0f, text_secondary);
+            images[mn++] = make_icon(2 + (g_theme_mode % 3), w - pad - 24.0f, 48.0f, 24.0f, accent);
+        }
 
         uint32_t elevated = (g_theme_mode == 0) ? 0xF0EDE6u : ((g_theme_mode == 1) ? 0x24272Bu : 0x141418u);
         uint32_t accent_soft = (g_theme_mode == 0) ? 0xF7EAEAu : ((g_theme_mode == 1) ? 0x2D1B1Bu : 0x221212u);
@@ -1208,15 +1274,14 @@ static void render_frame(uint64_t handle) {
                     toff, tlen, 12.0f, 1u, 1u, active ? accent : text_secondary);
                 cx += chip_ws[f] + 8.0f;
             }
-            /* Search button aligned on the right of the filter chip row. */
-            const char *s_lbl = (g_search_query[0] != '\0') ? g_search_query : "Search";
+            /* Search icon button aligned on the right of the filter chip row. */
             float sw = w - pad - cx;
-            if (sw >= 64.0f) {
+            if (sw >= 36.0f) {
                 bool s_active = (g_search_query[0] != '\0');
                 quads[qn++] = make_quad(cx, list_top, sw, 32.0f, 8.0f, s_active ? accent_soft : elevated);
-                toff = append_text(text_buf, &tcur, sizeof(text_buf), s_lbl, &tlen);
-                runs[rn++] = make_text(cx, list_top + 8.0f, sw, 16.0f,
-                    toff, tlen, 12.0f, 1u, 1u, s_active ? accent : text_secondary);
+                if (g_icon_atlas_id != 0u) {
+                    images[mn++] = make_icon(6, cx + (sw - 18.0f) * 0.5f, list_top + 7.0f, 18.0f, s_active ? accent : text_secondary);
+                }
             }
             list_top += 44.0f;
 
@@ -1376,6 +1441,10 @@ __attribute__((visibility("default")))
 bool blood_android_close(uint64_t handle) {
     close_active_book(handle);
     release_all_covers(handle);
+    if (g_icon_atlas_id != 0u) {
+        blood_ui_image_release(handle, (uint64_t)g_icon_atlas_id);
+        g_icon_atlas_id = 0u;
+    }
     if (g_activity && g_vm) {
         bool attached = false;
         JNIEnv *env = get_jni_env(&attached);
@@ -1649,13 +1718,13 @@ uint32_t blood_android_event(
         }
 
         if (y <= HEADER_H) {
-            if (x >= g_width_dp - 80.0f) {
+            if (x >= g_width_dp - 64.0f) {
                 g_theme_mode = (g_theme_mode + 1) % 3;
                 save_pref_int("theme_mode", g_theme_mode);
                 g_dirty = true;
                 return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
             }
-            if (g_has_tree && x >= g_width_dp - 170.0f) {
+            if (g_has_tree && x >= g_width_dp - 116.0f) {
                 g_in_library = !g_in_library;
                 g_scroll_y = 0.0f;
                 g_dirty = true;

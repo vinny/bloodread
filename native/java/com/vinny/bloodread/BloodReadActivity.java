@@ -10,8 +10,11 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
@@ -23,6 +26,8 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -636,6 +641,164 @@ public class BloodReadActivity extends Activity {
             }
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    public void setImmersiveFullscreen(final boolean enabled) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowInsetsController ctl = getWindow().getInsetsController();
+                    if (ctl != null) {
+                        if (enabled) {
+                            ctl.setSystemBarsBehavior(
+                                WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                            );
+                            ctl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                        } else {
+                            ctl.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                        }
+                    }
+                } else {
+                    View decor = getWindow().getDecorView();
+                    if (enabled) {
+                        decor.setSystemUiVisibility(
+                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        );
+                    } else {
+                        decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                    }
+                }
+            }
+        });
+    }
+
+    /**
+     * Generates a crisp white RGBA8 horizontal sprite atlas (8 icons x 64px = 512x64)
+     * drawn with anti-aliased vector strokes (tinted on GPU via ImageInst.tint):
+     *   0: arrow-left (Back)    1: settings (Gear)   2: sun (Light)
+     *   3: moon (Dark)          4: circle-dot (OLED) 5: folder
+     *   6: search               7: grid (Library)
+     */
+    public byte[] buildIconAtlas() {
+        final int cell = 64;
+        final int count = 8;
+        Bitmap bmp = Bitmap.createBitmap(cell * count, cell, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(Color.TRANSPARENT);
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(4.5f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(Color.WHITE);
+        fill.setStyle(Paint.Style.FILL);
+
+        // 0: arrow-left
+        {
+            float ox = 0 * cell;
+            c.drawLine(ox + 44, 32, ox + 20, 32, p);
+            Path head = new Path();
+            head.moveTo(ox + 30, 20);
+            head.lineTo(ox + 18, 32);
+            head.lineTo(ox + 30, 44);
+            c.drawPath(head, p);
+        }
+
+        // 1: settings (simplified Lucide sliders/gear)
+        {
+            float ox = 1 * cell;
+            float cx = ox + 32, cy = 32;
+            c.drawCircle(cx, cy, 8, p);
+            for (int i = 0; i < 8; i++) {
+                double ang = i * Math.PI / 4.0;
+                float x0 = cx + (float) Math.cos(ang) * 14f;
+                float y0 = cy + (float) Math.sin(ang) * 14f;
+                float x1 = cx + (float) Math.cos(ang) * 20f;
+                float y1 = cy + (float) Math.sin(ang) * 20f;
+                c.drawLine(x0, y0, x1, y1, p);
+            }
+        }
+
+        // 2: sun (Light)
+        {
+            float ox = 2 * cell;
+            float cx = ox + 32, cy = 32;
+            c.drawCircle(cx, cy, 9, p);
+            for (int i = 0; i < 8; i++) {
+                double ang = i * Math.PI / 4.0;
+                c.drawLine(
+                    cx + (float) Math.cos(ang) * 15f,
+                    cy + (float) Math.sin(ang) * 15f,
+                    cx + (float) Math.cos(ang) * 21f,
+                    cy + (float) Math.sin(ang) * 21f,
+                    p
+                );
+            }
+        }
+
+        // 3: moon (Dark)
+        {
+            float ox = 3 * cell;
+            Path moon = new Path();
+            moon.addCircle(ox + 34, 32, 16, Path.Direction.CW);
+            Path cut = new Path();
+            cut.addCircle(ox + 42, 24, 14, Path.Direction.CW);
+            moon.op(cut, Path.Op.DIFFERENCE);
+            c.drawPath(moon, fill);
+        }
+
+        // 4: OLED (crescent ring / true black dot)
+        {
+            float ox = 4 * cell;
+            c.drawCircle(ox + 32, 32, 16, p);
+            c.drawCircle(ox + 32, 32, 6, fill);
+        }
+
+        // 5: folder
+        {
+            float ox = 5 * cell;
+            Path f = new Path();
+            f.moveTo(ox + 14, 24);
+            f.lineTo(ox + 14, 46);
+            f.lineTo(ox + 50, 46);
+            f.lineTo(ox + 50, 24);
+            f.lineTo(ox + 32, 24);
+            f.lineTo(ox + 26, 18);
+            f.lineTo(ox + 14, 18);
+            f.close();
+            c.drawPath(f, p);
+        }
+
+        // 6: search
+        {
+            float ox = 6 * cell;
+            c.drawCircle(ox + 29, 29, 11, p);
+            c.drawLine(ox + 37, 37, ox + 47, 47, p);
+        }
+
+        // 7: grid (Library)
+        {
+            float ox = 7 * cell;
+            c.drawRoundRect(ox + 15, 15, ox + 29, 29, 3, 3, p);
+            c.drawRoundRect(ox + 35, 15, ox + 49, 29, 3, 3, p);
+            c.drawRoundRect(ox + 15, 35, ox + 29, 49, 3, 3, p);
+            c.drawRoundRect(ox + 35, 35, ox + 49, 49, 3, 3, p);
+        }
+
+        ByteBuffer bb = ByteBuffer.allocate(bmp.getByteCount());
+        bmp.copyPixelsToBuffer(bb);
+        bmp.recycle();
+        return bb.array();
     }
 
     public void setKeepScreenOn(final boolean keepOn) {
