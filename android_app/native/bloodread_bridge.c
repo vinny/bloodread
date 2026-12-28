@@ -136,6 +136,7 @@ static bool g_reader_overlay = false;
 static bool g_quick_sheet = false;
 static bool g_reader_rtl = false;
 static int32_t g_fit_mode = 0;      /* 0=Fit width, 1=Fit height, 2=Original */
+static int32_t g_page_mode = 0;     /* 0=Single, 1=Double, 2=Continuous */
 static bool g_keep_screen_on = true;
 static bool g_volume_keys = true;
 static float g_zoom = 1.0f;
@@ -1159,7 +1160,7 @@ static void render_reader_frame(uint64_t handle) {
 
         float img_clip_top = g_reader_overlay ? 92.0f : 3.0f;
         float img_clip_bot = (g_reader_overlay && g_quick_sheet)
-            ? (h - (is_epub ? 386.0f : 336.0f) - 44.0f)
+            ? (h - (is_epub ? 430.0f : 380.0f) - 44.0f)
             : h;
         float img_clip_h = img_clip_bot - img_clip_top;
         if (img_clip_h < 0.0f) img_clip_h = 0.0f;
@@ -1219,7 +1220,7 @@ static void render_reader_frame(uint64_t handle) {
             uint32_t txt_primary = bloodread_palette_text(g_theme_mode);
             uint32_t txt_sec = (g_theme_mode == 0) ? 0x5F6268u : ((g_theme_mode == 1) ? 0xA1A4AAu : 0x8E9196u);
 
-            float sh_h = is_epub ? 386.0f : 336.0f;
+            float sh_h = is_epub ? 430.0f : 380.0f;
             float sh_y = h - sh_h - 44.0f;
             uint32_t border_col = (g_theme_mode == 0) ? 0xE4E0D8u : 0x2A2D32u;
             quads[qn++] = make_quad(0.0f, sh_y, w, sh_h + 44.0f, 16.0f, sheet_bg);
@@ -1246,6 +1247,16 @@ static void render_reader_frame(uint64_t handle) {
                 bool active = (g_fit_mode == i);
                 quads[qn++] = make_quad(cx, y, chip_w3, 36.0f, 8.0f, active ? accent_soft : elevated);
                 toff = append_text(text_buf, &tcur, sizeof(text_buf), fit_labels[i], &tlen);
+                runs[rn++] = make_text(cx, y + 10.0f, chip_w3, 16.0f, toff, tlen, 12.0f, 1u, 1u, active ? accent : txt_sec);
+            }
+            y += 44.0f;
+
+            static const char *pm_labels[3] = { "Single", "Double", "Continuous" };
+            for (int32_t i = 0; i < 3; i++) {
+                float cx = pad + (float)i * (chip_w3 + 8.0f);
+                bool active = (g_page_mode == i);
+                quads[qn++] = make_quad(cx, y, chip_w3, 36.0f, 8.0f, active ? accent_soft : elevated);
+                toff = append_text(text_buf, &tcur, sizeof(text_buf), pm_labels[i], &tlen);
                 runs[rn++] = make_text(cx, y + 10.0f, chip_w3, 16.0f, toff, tlen, 12.0f, 1u, 1u, active ? accent : txt_sec);
             }
             y += 44.0f;
@@ -1656,6 +1667,8 @@ uint64_t blood_android_open(const uint8_t *snapshot, size_t snapshot_len) {
     g_reader_rtl = (load_pref_int("reader_rtl", 0) != 0);
     g_fit_mode = load_pref_int("fit_mode", 0) % 3;
     if (g_fit_mode < 0) g_fit_mode = 0;
+    g_page_mode = load_pref_int("page_mode", 0) % 3;
+    if (g_page_mode < 0) g_page_mode = 0;
     g_epub_font_scale = load_pref_int("epub_font_scale", 100);
     if (g_epub_font_scale < 80) g_epub_font_scale = 80;
     if (g_epub_font_scale > 150) g_epub_font_scale = 150;
@@ -1827,7 +1840,7 @@ uint32_t blood_android_event(
         g_last_touch_x = (float)a / 16.0f;
         g_down_y = (float)b / 16.0f;
         g_last_touch_y = g_down_y;
-        if (g_in_reader && !g_quick_sheet && (g_zoom > 1.02f || g_fit_mode == 1)) {
+        if (g_in_reader && !g_quick_sheet && (g_zoom > 1.02f || g_fit_mode == 1 || g_page_mode == 2)) {
             return BLOOD_ANDROID_REQ_CAPTURE;
         }
         if (!g_in_reader && g_has_tree && g_down_y > HEADER_H) {
@@ -1891,6 +1904,23 @@ uint32_t blood_android_event(
 
     if (kind == BLOOD_ANDROID_EV_UP) {
         g_pointer_down = false;
+        if (g_in_reader && !g_quick_sheet && g_page_mode == 2 && g_zoom <= 1.02f) {
+            float end_y = (float)b / 16.0f;
+            float drag_dy = end_y - g_down_y;
+            if (fabsf(drag_dy) > 70.0f) {
+                g_did_drag = false;
+                int32_t next = g_book_page + ((drag_dy < 0.0f) ? 1 : -1);
+                if (next >= 0 && next < g_book_total_pages) {
+                    g_pending_page = next;
+                    g_zoom = 1.0f;
+                    g_pan_x = 0.0f;
+                    g_pan_y = 0.0f;
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                }
+                return 0u;
+            }
+        }
         if (g_did_drag) {
             g_did_drag = false;
             return 0u;
@@ -1902,7 +1932,7 @@ uint32_t blood_android_event(
             bool is_epub = (strcmp(g_book_fmt, "EPUB") == 0);
             if (g_reader_overlay && g_quick_sheet) {
                 float pad = 16.0f;
-                float sh_h = is_epub ? 386.0f : 336.0f;
+                float sh_h = is_epub ? 430.0f : 380.0f;
                 float sh_y = g_height_dp - sh_h - 44.0f;
                 if (y < sh_y) {
                     g_quick_sheet = false;
@@ -1918,7 +1948,8 @@ uint32_t blood_android_event(
                 float chip_w3 = (g_width_dp - pad * 2.0f - 16.0f) / 3.0f;
                 float chip_w2 = (g_width_dp - pad * 2.0f - 8.0f) / 2.0f;
                 float ry_fit = sh_y + 78.0f;
-                float ry_dir = ry_fit + 44.0f;
+                float ry_pm = ry_fit + 44.0f;
+                float ry_dir = ry_pm + 44.0f;
                 float ry_font = is_epub ? (ry_dir + 44.0f) : -1000.0f;
                 float ry_theme = (is_epub ? ry_font : ry_dir) + 74.0f;
                 float ry_keep = ry_theme + 44.0f;
@@ -1932,6 +1963,14 @@ uint32_t blood_android_event(
                         g_pan_y = 0.0f;
                         g_zoom = 1.0f;
                         save_pref_int("fit_mode", g_fit_mode);
+                        g_dirty = true;
+                        return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                    }
+                } else if (y >= ry_pm && y <= ry_pm + 36.0f) {
+                    int32_t i = (int32_t)((x - pad) / (chip_w3 + 8.0f));
+                    if (i >= 0 && i < 3) {
+                        g_page_mode = i;
+                        save_pref_int("page_mode", g_page_mode);
                         g_dirty = true;
                         return BLOOD_ANDROID_REQ_WANTS_FRAME;
                     }
@@ -1969,10 +2008,12 @@ uint32_t blood_android_event(
                         __android_log_print(ANDROID_LOG_INFO, TAG, "cleared temp cache");
                     } else {
                         g_fit_mode = 0;
+                        g_page_mode = 0;
                         g_reader_rtl = false;
                         g_theme_mode = 0;
                         g_keep_screen_on = true;
                         save_pref_int("fit_mode", 0);
+                        save_pref_int("page_mode", 0);
                         save_pref_int("reader_rtl", 0);
                         save_pref_int("theme_mode", 0);
                         save_pref_int("keep_screen_on", 1);
@@ -2015,9 +2056,12 @@ uint32_t blood_android_event(
                 return BLOOD_ANDROID_REQ_WANTS_FRAME;
             }
             bool tapped_left = (frac < 0.33f);
-            int32_t delta = (tapped_left != g_reader_rtl) ? -1 : 1;
+            int32_t step = (g_page_mode == 1) ? 2 : 1;
+            int32_t delta = (tapped_left != g_reader_rtl) ? -step : step;
             int32_t next = g_book_page + delta;
-            if (next >= 0 && next < g_book_total_pages) {
+            if (next < 0) next = 0;
+            if (next >= g_book_total_pages) next = g_book_total_pages - 1;
+            if (next != g_book_page) {
                 g_pending_page = next;
                 g_zoom = 1.0f;
                 g_pan_x = 0.0f;
