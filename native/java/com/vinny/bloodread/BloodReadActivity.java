@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 import org.bloodlang.ui.BloodView;
 
 /**
@@ -54,6 +55,9 @@ public class BloodReadActivity extends Activity {
     private int activePageCount = 0;
     private int lastPageW = 0;
     private int lastPageH = 0;
+    private int activeMangaDir = -1; // -1=unspecified, 0=LTR, 1=RTL
+    private int lastCoverW = 0;
+    private int lastCoverH = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -195,6 +199,7 @@ public class BloodReadActivity extends Activity {
                     }
                 }
                 Collections.sort(zipPageNames, String.CASE_INSENSITIVE_ORDER);
+                parseComicInfoFromZip(activeZip);
                 activePageCount = zipPageNames.size();
                 return activePageCount > 0 ? activePageCount : -1;
             }
@@ -290,6 +295,133 @@ public class BloodReadActivity extends Activity {
 
     public int getLastPageHeight() {
         return lastPageH;
+    }
+
+    /** Returns -1 if ComicInfo.xml did not specify direction, 0 for LTR, 1 for RTL. */
+    public int getActiveMangaDirection() {
+        return activeMangaDir;
+    }
+
+    public int getLastCoverWidth() {
+        return lastCoverW;
+    }
+
+    public int getLastCoverHeight() {
+        return lastCoverH;
+    }
+
+    /** Extracts a small RGBA8 cover thumbnail (first page) for the Library grid. */
+    public byte[] extractCoverThumbnail(String docUriStr, String formatTag, int maxW, int maxH) {
+        lastCoverW = 0;
+        lastCoverH = 0;
+        if (docUriStr == null || docUriStr.isEmpty() || formatTag == null) return null;
+        Uri uri = Uri.parse(docUriStr);
+        Bitmap bmp = null;
+        try {
+            if ("PDF".equals(formatTag)) {
+                ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+                if (pfd == null) return null;
+                PdfRenderer pdf = null;
+                try {
+                    pdf = new PdfRenderer(pfd);
+                    if (pdf.getPageCount() <= 0) return null;
+                    PdfRenderer.Page page = pdf.openPage(0);
+                    try {
+                        float scale = Math.min(
+                            (float) maxW / Math.max(1, page.getWidth()),
+                            (float) maxH / Math.max(1, page.getHeight())
+                        );
+                        int w = Math.max(1, Math.round(page.getWidth() * scale));
+                        int h = Math.max(1, Math.round(page.getHeight() * scale));
+                        bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                        Canvas c = new Canvas(bmp);
+                        c.drawColor(Color.WHITE);
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                    } finally {
+                        page.close();
+                    }
+                } finally {
+                    if (pdf != null) try { pdf.close(); } catch (Exception ignored) {}
+                    try { pfd.close(); } catch (Exception ignored) {}
+                }
+            } else if ("CBZ".equals(formatTag)) {
+                try (InputStream rawIn = getContentResolver().openInputStream(uri);
+                     ZipInputStream zin = new ZipInputStream(rawIn)) {
+                    ZipEntry e;
+                    String bestName = null;
+                    byte[] bestBytes = null;
+                    int scanned = 0;
+                    while ((e = zin.getNextEntry()) != null && scanned < 12) {
+                        if (!e.isDirectory() && isImageName(e.getName())) {
+                            scanned++;
+                            if (bestName == null || e.getName().compareToIgnoreCase(bestName) < 0) {
+                                bestName = e.getName();
+                                bestBytes = readAllBytes(zin);
+                            }
+                        }
+                    }
+                    if (bestBytes != null && bestBytes.length > 0) {
+                        BitmapFactory.Options bopts = new BitmapFactory.Options();
+                        bopts.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(bestBytes, 0, bestBytes.length, bopts);
+                        int sample = 1;
+                        while ((bopts.outWidth / sample) > maxW * 2 || (bopts.outHeight / sample) > maxH * 2) {
+                            sample *= 2;
+                        }
+                        BitmapFactory.Options dopts = new BitmapFactory.Options();
+                        dopts.inSampleSize = sample;
+                        dopts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                        Bitmap decoded = BitmapFactory.decodeByteArray(bestBytes, 0, bestBytes.length, dopts);
+                        if (decoded != null) {
+                            float scale = Math.min(
+                                (float) maxW / Math.max(1, decoded.getWidth()),
+                                (float) maxH / Math.max(1, decoded.getHeight())
+                            );
+                            if (scale < 1.0f) {
+                                int w = Math.max(1, Math.round(decoded.getWidth() * scale));
+                                int h = Math.max(1, Math.round(decoded.getHeight() * scale));
+                                bmp = Bitmap.createScaledBitmap(decoded, w, h, true);
+                                if (bmp != decoded) decoded.recycle();
+                            } else {
+                                bmp = decoded;
+                            }
+                        }
+                    }
+                }
+            }
+            if (bmp == null) return null;
+            lastCoverW = bmp.getWidth();
+            lastCoverH = bmp.getHeight();
+            ByteBuffer bb = ByteBuffer.allocate(bmp.getByteCount());
+            bmp.copyPixelsToBuffer(bb);
+            bmp.recycle();
+            return bb.array();
+        } catch (Exception e) {
+            if (bmp != null) bmp.recycle();
+            return null;
+        }
+    }
+
+    private void parseComicInfoFromZip(ZipFile zip) {
+        activeMangaDir = -1;
+        try {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                String lower = e.getName().toLowerCase(Locale.US);
+                if (lower.equals("comicinfo.xml") || lower.endsWith("/comicinfo.xml")) {
+                    try (InputStream in = zip.getInputStream(e)) {
+                        String xml = new String(readAllBytes(in), StandardCharsets.UTF_8);
+                        if (xml.contains("<Manga>YesAndRightToLeft</Manga>") || xml.contains("<Manga>Yes</Manga>")) {
+                            activeMangaDir = 1;
+                        } else if (xml.contains("<Manga>No</Manga>")) {
+                            activeMangaDir = 0;
+                        }
+                    }
+                    break;
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     public void setKeepScreenOn(final boolean keepOn) {

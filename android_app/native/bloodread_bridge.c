@@ -29,6 +29,9 @@
 /* Keep page bitmap comfortably under image_store.h's 16 MiB cap. */
 #define PAGE_MAX_W       1080
 #define PAGE_MAX_H       1920
+#define COVER_TEX_W      180
+#define COVER_TEX_H      270
+#define MAX_CACHED_COVERS 24
 
 extern int32_t blood_android_register_view(uint64_t java_vm);
 extern jobject blood_android_open_context(void);
@@ -46,6 +49,10 @@ typedef struct FolderEntry {
     char name[NAME_CAP];
     char format_tag[8];
     int32_t saved_page;
+    uint32_t cover_id;
+    int32_t cover_w;
+    int32_t cover_h;
+    bool cover_tried;
 } FolderEntry;
 
 typedef struct Crumb {
@@ -71,6 +78,11 @@ static jmethodID g_load_page_mid = NULL;
 static jmethodID g_load_last_book_mid = NULL;
 static jmethodID g_keep_screen_mid = NULL;
 static jmethodID g_clear_cache_mid = NULL;
+static jmethodID g_manga_dir_mid = NULL;
+static jmethodID g_cover_mid = NULL;
+static jmethodID g_cover_w_mid = NULL;
+static jmethodID g_cover_h_mid = NULL;
+static int32_t g_cached_covers = 0;
 
 static int32_t g_theme_mode = 0; /* 0=Light, 1=Dark, 2=OLED */
 static uint64_t g_active_handle = 1u;
@@ -259,6 +271,10 @@ static void cache_activity_methods(void) {
     g_load_last_book_mid = (*env)->GetMethodID(env, cls, "loadLastBook", "()Ljava/lang/String;");
     g_keep_screen_mid = (*env)->GetMethodID(env, cls, "setKeepScreenOn", "(Z)V");
     g_clear_cache_mid = (*env)->GetMethodID(env, cls, "clearTempCache", "()V");
+    g_manga_dir_mid = (*env)->GetMethodID(env, cls, "getActiveMangaDirection", "()I");
+    g_cover_mid = (*env)->GetMethodID(env, cls, "extractCoverThumbnail", "(Ljava/lang/String;Ljava/lang/String;II)[B");
+    g_cover_w_mid = (*env)->GetMethodID(env, cls, "getLastCoverWidth", "()I");
+    g_cover_h_mid = (*env)->GetMethodID(env, cls, "getLastCoverHeight", "()I");
     (*env)->DeleteLocalRef(env, cls);
 
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
@@ -283,6 +299,75 @@ static void invoke_clear_cache(void) {
     (*env)->CallVoidMethod(env, g_activity, g_clear_cache_mid);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void release_all_covers(uint64_t handle) {
+    for (int32_t i = 0; i < g_entry_count; i++) {
+        if (g_entries[i].cover_id != 0u) {
+            blood_ui_image_release(handle, (uint64_t)g_entries[i].cover_id);
+            g_entries[i].cover_id = 0u;
+        }
+        g_entries[i].cover_tried = false;
+    }
+    g_cached_covers = 0;
+}
+
+static bool load_one_pending_cover(uint64_t handle) {
+    if (!g_in_library || g_in_reader || g_cached_covers >= MAX_CACHED_COVERS) return false;
+    if (!g_activity || !g_cover_mid) return false;
+    int32_t target = -1;
+    for (int32_t i = 0; i < g_entry_count; i++) {
+        FolderEntry *e = &g_entries[i];
+        if (!e->is_dir && !e->cover_tried &&
+            (strcmp(e->format_tag, "PDF") == 0 || strcmp(e->format_tag, "CBZ") == 0)) {
+            target = i;
+            break;
+        }
+    }
+    if (target < 0) return false;
+
+    FolderEntry *e = &g_entries[target];
+    e->cover_tried = true;
+
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return false;
+
+    jstring juri = (*env)->NewStringUTF(env, e->uri);
+    jstring jfmt = (*env)->NewStringUTF(env, e->format_tag);
+    jbyteArray jbytes = (jbyteArray)(*env)->CallObjectMethod(
+        env, g_activity, g_cover_mid, juri, jfmt, (jint)COVER_TEX_W, (jint)COVER_TEX_H);
+    (*env)->DeleteLocalRef(env, juri);
+    (*env)->DeleteLocalRef(env, jfmt);
+
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        jbytes = NULL;
+    }
+    if (jbytes != NULL) {
+        jint cw = (*env)->CallIntMethod(env, g_activity, g_cover_w_mid);
+        jint ch = (*env)->CallIntMethod(env, g_activity, g_cover_h_mid);
+        jsize len = (*env)->GetArrayLength(env, jbytes);
+        if (cw > 0 && ch > 0 && len == (jsize)(cw * ch * 4)) {
+            jbyte *ptr = (*env)->GetByteArrayElements(env, jbytes, NULL);
+            if (ptr != NULL) {
+                uint64_t id = blood_ui_image(
+                    handle, 0u,
+                    (const uint8_t *)ptr, (uint64_t)len,
+                    (uint64_t)cw, (uint64_t)ch);
+                (*env)->ReleaseByteArrayElements(env, jbytes, ptr, JNI_ABORT);
+                if (id > 0u) {
+                    e->cover_id = (uint32_t)id;
+                    e->cover_w = cw;
+                    e->cover_h = ch;
+                    g_cached_covers++;
+                }
+            }
+        }
+        (*env)->DeleteLocalRef(env, jbytes);
+    }
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+    return true;
 }
 
 static void save_pref_int(const char *key, int32_t val) {
@@ -623,6 +708,18 @@ static void open_book_by_fields(const char *uri, const char *name, const char *f
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
 
     if (pages > 0) {
+        /* Apply ComicInfo.xml reading direction if present inside the archive. */
+        if (g_activity && g_manga_dir_mid && strcmp(fmt, "CBZ") == 0) {
+            bool att2 = false;
+            JNIEnv *env2 = get_jni_env(&att2);
+            if (env2) {
+                jint dir = (*env2)->CallIntMethod(env2, g_activity, g_manga_dir_mid);
+                if ((*env2)->ExceptionCheck(env2)) (*env2)->ExceptionClear(env2);
+                else if (dir == 1) g_reader_rtl = true;
+                else if (dir == 0) g_reader_rtl = false;
+                if (att2) (*g_vm)->DetachCurrentThread(g_vm);
+            }
+        }
         int32_t saved_page = load_book_page(uri);
         if (saved_page >= pages) saved_page = pages - 1;
         if (saved_page < 0) saved_page = 0;
@@ -958,9 +1055,10 @@ static void render_frame(uint64_t handle) {
     uint32_t white = 0xFFFFFFu;
 
     static QuadInst quads[MAX_TREE_ENTRIES + 8];
+    static ImageInst images[MAX_CACHED_COVERS + 4];
     static TextRun runs[MAX_TREE_ENTRIES * 2 + 12];
     static char text_buf[16384];
-    uint32_t qn = 0, rn = 0, tcur = 0, tlen = 0, toff = 0;
+    uint32_t qn = 0, mn = 0, rn = 0, tcur = 0, tlen = 0, toff = 0;
 
     static const char *theme_names[3] = { "Light", "Dark", "OLED" };
     const char *theme_label = theme_names[g_theme_mode % 3];
@@ -1089,11 +1187,22 @@ static void render_frame(uint64_t handle) {
                         0.0f, list_top, w, list_h,
                         6.0f, elevated);
 
-                    toff = append_text(text_buf, &tcur, sizeof(text_buf), e->format_tag, &tlen);
-                    runs[rn++] = make_text_clipped(
-                        x, y + (cover_h * 0.5f) - 8.0f, cover_w, 18.0f,
-                        0.0f, list_top, w, list_h,
-                        toff, tlen, 12.0f, 2u, 1u, text_secondary);
+                    if (e->cover_id != 0u && mn < MAX_CACHED_COVERS) {
+                        memset(&images[mn], 0, sizeof(ImageInst));
+                        images[mn].rect = (blood_f32x4){ x, y, cover_w, cover_h };
+                        images[mn].clip = (blood_f32x4){ 0.0f, list_top, w, list_h };
+                        images[mn].uv = (blood_f32x4){ 0.0f, 0.0f, 1.0f, 1.0f };
+                        images[mn].tint = (blood_f16x4){ (_Float16)1.0f, (_Float16)1.0f, (_Float16)1.0f, (_Float16)1.0f };
+                        images[mn].image = e->cover_id;
+                        images[mn].flags = 0u;
+                        mn++;
+                    } else {
+                        toff = append_text(text_buf, &tcur, sizeof(text_buf), e->format_tag, &tlen);
+                        runs[rn++] = make_text_clipped(
+                            x, y + (cover_h * 0.5f) - 8.0f, cover_w, 18.0f,
+                            0.0f, list_top, w, list_h,
+                            toff, tlen, 12.0f, 2u, 1u, text_secondary);
+                    }
 
                     if (e->saved_page > 0) {
                         quads[qn++] = make_quad_clipped(
@@ -1165,7 +1274,7 @@ static void render_frame(uint64_t handle) {
         runs, rn,
         (const uint8_t *)text_buf, (uint64_t)tcur,
         NULL, 0u,
-        NULL, 0u,
+        images, mn,
         NULL, 0u,
         0u, 0u);
 }
@@ -1207,6 +1316,7 @@ uint64_t blood_android_open(const uint8_t *snapshot, size_t snapshot_len) {
 __attribute__((visibility("default")))
 bool blood_android_close(uint64_t handle) {
     close_active_book(handle);
+    release_all_covers(handle);
     if (g_activity && g_vm) {
         bool attached = false;
         JNIEnv *env = get_jni_env(&attached);
@@ -1245,6 +1355,7 @@ uint32_t blood_android_event(
             snprintf(g_crumbs[0].uri, URI_CAP, "%s", g_tree_uri);
             save_pref_str("tree_uri", g_tree_uri);
             g_status_toast[0] = '\0';
+            release_all_covers(handle);
             refresh_current_folder();
             g_dirty = true;
             return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
@@ -1411,6 +1522,7 @@ uint32_t blood_android_event(
             if (g_has_tree && !g_in_library && g_crumb_count > 1 && x <= 140.0f) {
                 g_crumb_count--;
                 g_status_toast[0] = '\0';
+                release_all_covers(handle);
                 refresh_current_folder();
                 g_dirty = true;
                 return BLOOD_ANDROID_REQ_WANTS_FRAME;
@@ -1496,6 +1608,7 @@ uint32_t blood_android_event(
                         snprintf(g_crumbs[g_crumb_count].uri, URI_CAP, "%s", e->uri);
                         g_crumb_count++;
                         g_status_toast[0] = '\0';
+                        release_all_covers(handle);
                         refresh_current_folder();
                         g_dirty = true;
                         return BLOOD_ANDROID_REQ_WANTS_FRAME;
@@ -1511,9 +1624,10 @@ uint32_t blood_android_event(
     }
 
     if (kind == BLOOD_ANDROID_EV_TICK && g_dirty) {
+        bool more_covers = load_one_pending_cover(handle);
         render_frame(handle);
-        g_dirty = false;
-        return 0u;
+        g_dirty = more_covers;
+        return more_covers ? BLOOD_ANDROID_REQ_WANTS_FRAME : 0u;
     }
 
     return g_dirty ? BLOOD_ANDROID_REQ_WANTS_FRAME : 0u;
