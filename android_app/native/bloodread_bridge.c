@@ -942,9 +942,9 @@ static void render_reader_frame(uint64_t handle) {
     quads[qn++] = make_quad(0.0f, 0.0f, w, h, 0.0f, reader_bg);
 
     if (g_page_uploaded && g_page_tex_w > 0 && g_page_tex_h > 0) {
-        /* Reserve tiny safe margins so the top progress bar and corner counter never cut text. */
-        float safe_top = 6.0f;
-        float safe_bot = 28.0f;
+        /* Reserve minimal safe margins so the top progress bar never covers text. */
+        float safe_top = 4.0f;
+        float safe_bot = 24.0f;
         float avail_h = h - safe_top - safe_bot;
         if (avail_h < 100.0f) avail_h = h;
 
@@ -986,19 +986,16 @@ static void render_reader_frame(uint64_t handle) {
     quads[qn++] = make_quad(0.0f, 0.0f, w, 3.0f, 0.0f, 0x2A2D32u);
     quads[qn++] = make_quad(0.0f, 0.0f, w * frac, 3.0f, 0.0f, accent);
 
-    /* Discreet page counter pill ONLY behind the number (no full-width bottom bar). */
+    /* Discreet page counter with zero opaque box covering the page. */
     if (!g_quick_sheet) {
         char counter[48];
         snprintf(counter, sizeof(counter), "%d / %d", g_book_page + 1, g_book_total_pages);
-        float pill_w = 60.0f;
-        float pill_h = 20.0f;
-        float pill_x = g_reader_rtl ? 10.0f : (w - pill_w - 10.0f);
-        float pill_y = h - pill_h - 6.0f;
-        uint32_t pill_bg = is_epub ? bloodread_palette_surface(g_theme_mode) : reader_bg;
-        uint32_t pill_fg = is_epub ? bloodread_palette_text(g_theme_mode) : 0xE4E4E7u;
-        quads[qn++] = make_quad_alpha(pill_x, pill_y, pill_w, pill_h, 6.0f, pill_bg, 0.72f);
+        uint8_t c_align = g_reader_rtl ? 0u : 2u;
+        float c_x = g_reader_rtl ? 12.0f : (w - 76.0f);
+        uint32_t pill_fg = is_epub ? bloodread_palette_text(g_theme_mode) : 0xD4D4D8u;
         toff = append_text(text_buf, &tcur, sizeof(text_buf), counter, &tlen);
-        TextRun cr = make_text(pill_x, pill_y + 3.0f, pill_w, 14.0f, toff, tlen, 11.0f, 1u, 1u, pill_fg);
+        TextRun cr = make_text(c_x, h - 22.0f, 64.0f, 16.0f, toff, tlen, 11.0f, 1u, c_align, pill_fg);
+        cr.rgba[3] = 175u;
         runs[rn++] = cr;
     }
 
