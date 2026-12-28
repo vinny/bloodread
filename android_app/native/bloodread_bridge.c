@@ -13,9 +13,12 @@
 
 #define TAG "BloodRead"
 
+#define BLOODREAD_EV_PINCH            259u
 #define BLOODREAD_EV_EXTERNAL         265u
 #define BLOODREAD_EV_FOLDER_GRANTED   1001
 #define BLOODREAD_EV_FOLDER_CANCELLED 1002
+#define BLOODREAD_EV_VOL_NEXT         1003
+#define BLOODREAD_EV_VOL_PREV         1004
 
 #define MAX_TREE_ENTRIES 64
 #define MAX_CRUMBS       12
@@ -115,6 +118,11 @@ static bool g_quick_sheet = false;
 static bool g_reader_rtl = false;
 static int32_t g_fit_mode = 0;      /* 0=Fit width, 1=Fit height, 2=Original */
 static bool g_keep_screen_on = true;
+static bool g_volume_keys = true;
+static float g_zoom = 1.0f;
+static float g_pan_x = 0.0f;
+static float g_pan_y = 0.0f;
+static float g_last_touch_x = 0.0f;
 static char g_sheet_note[64];
 static char g_book_title[NAME_CAP];
 static char g_book_uri[URI_CAP];
@@ -726,6 +734,9 @@ static void open_book_by_fields(const char *uri, const char *name, const char *f
 
         g_in_reader = true;
         g_reader_overlay = false;
+        g_zoom = 1.0f;
+        g_pan_x = 0.0f;
+        g_pan_y = 0.0f;
         g_book_page = saved_page;
         g_book_total_pages = pages;
         g_pending_page = saved_page;
@@ -865,10 +876,10 @@ static void render_reader_frame(uint64_t handle) {
             /* Original (fit inside viewport without upscaling) */
             scale = fminf(1.0f, fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h));
         }
-        float dw = (float)g_page_tex_w * scale;
-        float dh = (float)g_page_tex_h * scale;
-        float dx = (w - dw) * 0.5f;
-        float dy = (h - dh) * 0.5f;
+        float dw = (float)g_page_tex_w * scale * g_zoom;
+        float dh = (float)g_page_tex_h * scale * g_zoom;
+        float dx = (w - dw) * 0.5f + g_pan_x;
+        float dy = (h - dh) * 0.5f + g_pan_y;
 
         float img_clip_top = g_reader_overlay ? 92.0f : 0.0f;
         float img_clip_bot = h;
@@ -1344,7 +1355,48 @@ uint32_t blood_android_event(
     (void)now_ns;
     (void)reduce_motion;
 
+    if (kind == BLOODREAD_EV_PINCH && g_in_reader && !g_quick_sheet) {
+        float ratio;
+        memcpy(&ratio, &mods, sizeof(ratio));
+        if (isfinite(ratio) && ratio > 0.0f) {
+            g_zoom *= ratio;
+            if (g_zoom < 1.0f) {
+                g_zoom = 1.0f;
+                g_pan_x = 0.0f;
+                g_pan_y = 0.0f;
+            }
+            if (g_zoom > 4.0f) g_zoom = 4.0f;
+        }
+        if (text != NULL && text_len >= 8 && g_zoom > 1.01f) {
+            int32_t dxi = 0, dyi = 0;
+            memcpy(&dxi, text, 4);
+            memcpy(&dyi, text + 4, 4);
+            g_pan_x += (float)dxi / 16.0f;
+            g_pan_y += (float)dyi / 16.0f;
+        }
+        g_dirty = true;
+        return BLOOD_ANDROID_REQ_WANTS_FRAME;
+    }
+
     if (kind == BLOODREAD_EV_EXTERNAL) {
+        if (a == BLOODREAD_EV_VOL_NEXT && g_in_reader && !g_quick_sheet) {
+            if (g_book_page + 1 < g_book_total_pages) {
+                g_pending_page = g_book_page + 1;
+                g_zoom = 1.0f; g_pan_x = 0.0f; g_pan_y = 0.0f;
+                g_dirty = true;
+                return BLOOD_ANDROID_REQ_WANTS_FRAME;
+            }
+            return 0u;
+        }
+        if (a == BLOODREAD_EV_VOL_PREV && g_in_reader && !g_quick_sheet) {
+            if (g_book_page > 0) {
+                g_pending_page = g_book_page - 1;
+                g_zoom = 1.0f; g_pan_x = 0.0f; g_pan_y = 0.0f;
+                g_dirty = true;
+                return BLOOD_ANDROID_REQ_WANTS_FRAME;
+            }
+            return 0u;
+        }
         if (a == BLOODREAD_EV_FOLDER_GRANTED && text != NULL && text_len > 0) {
             size_t n = text_len < URI_CAP - 1 ? text_len : URI_CAP - 1;
             memcpy(g_tree_uri, text, n);
@@ -1373,9 +1425,30 @@ uint32_t blood_android_event(
     if (kind == BLOOD_ANDROID_EV_DOWN) {
         g_pointer_down = true;
         g_did_drag = false;
+        g_last_touch_x = (float)a / 16.0f;
         g_down_y = (float)b / 16.0f;
         g_last_touch_y = g_down_y;
         return 0u;
+    }
+
+    if (kind == BLOOD_ANDROID_EV_MOVE && g_pointer_down && g_in_reader && !g_quick_sheet && g_zoom > 1.02f) {
+        float x = (float)a / 16.0f;
+        float y = (float)b / 16.0f;
+        float dx = x - g_last_touch_x;
+        float dy = y - g_last_touch_y;
+        if (fabsf(dx) > 4.0f || fabsf(dy) > 4.0f) g_did_drag = true;
+        g_pan_x += dx;
+        g_pan_y += dy;
+        float lim_x = g_width_dp * (g_zoom - 1.0f) * 0.6f;
+        float lim_y = g_height_dp * (g_zoom - 1.0f) * 0.6f;
+        if (g_pan_x > lim_x) g_pan_x = lim_x;
+        if (g_pan_x < -lim_x) g_pan_x = -lim_x;
+        if (g_pan_y > lim_y) g_pan_y = lim_y;
+        if (g_pan_y < -lim_y) g_pan_y = -lim_y;
+        g_last_touch_x = x;
+        g_last_touch_y = y;
+        g_dirty = true;
+        return BLOOD_ANDROID_REQ_WANTS_FRAME;
     }
 
     if (kind == BLOOD_ANDROID_EV_MOVE && g_pointer_down && g_has_tree && !g_in_reader) {
@@ -1506,6 +1579,9 @@ uint32_t blood_android_event(
             int32_t next = g_book_page + delta;
             if (next >= 0 && next < g_book_total_pages) {
                 g_pending_page = next;
+                g_zoom = 1.0f;
+                g_pan_x = 0.0f;
+                g_pan_y = 0.0f;
                 g_dirty = true;
                 return BLOOD_ANDROID_REQ_WANTS_FRAME;
             }

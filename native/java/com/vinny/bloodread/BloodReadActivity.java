@@ -16,6 +16,7 @@ import android.provider.DocumentsContract;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -42,6 +43,11 @@ public class BloodReadActivity extends Activity {
     // External event codes matched by bloodread_bridge.c (ui.android.EV_EXTERNAL = 265).
     public static final int EV_FOLDER_GRANTED = 1001;
     public static final int EV_FOLDER_CANCELLED = 1002;
+    public static final int EV_VOL_NEXT = 1003;
+    public static final int EV_VOL_PREV = 1004;
+
+    private volatile boolean readerActive = false;
+    private volatile boolean volumeKeysEnabled = true;
 
     private static final int BLOOD_VIEW_ID = 0x424C5244;
     private static final String PREFS_NAME = "bloodread_prefs";
@@ -176,6 +182,7 @@ public class BloodReadActivity extends Activity {
                     return -2;
                 }
                 activePageCount = activePdf.getPageCount();
+                readerActive = (activePageCount > 0);
                 return activePageCount > 0 ? activePageCount : -1;
             }
 
@@ -206,6 +213,7 @@ public class BloodReadActivity extends Activity {
                 Collections.sort(zipPageNames, String.CASE_INSENSITIVE_ORDER);
                 parseComicInfoFromZip(activeZip);
                 activePageCount = zipPageNames.size();
+                readerActive = (activePageCount > 0);
                 return activePageCount > 0 ? activePageCount : -1;
             }
 
@@ -228,6 +236,7 @@ public class BloodReadActivity extends Activity {
                 activeIsEpub = true;
                 epubPages = extractEpubPages(activeZip);
                 activePageCount = epubPages.size();
+                readerActive = (activePageCount > 0);
                 return activePageCount > 0 ? activePageCount : -1;
             }
 
@@ -478,6 +487,25 @@ public class BloodReadActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    public void setVolumeKeysEnabled(boolean enabled) {
+        this.volumeKeysEnabled = enabled;
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (readerActive && volumeKeysEnabled && bloodView != null) {
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                bloodView.postEvent(EV_VOL_NEXT, null);
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                bloodView.postEvent(EV_VOL_PREV, null);
+                return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
     public void setKeepScreenOn(final boolean keepOn) {
         runOnUiThread(new Runnable() {
             @Override
@@ -566,6 +594,7 @@ public class BloodReadActivity extends Activity {
     }
 
     public void closeBook() {
+        readerActive = false;
         activePageCount = 0;
         lastPageW = 0;
         lastPageH = 0;
