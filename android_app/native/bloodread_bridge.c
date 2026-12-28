@@ -773,9 +773,21 @@ static void render_reader_frame(uint64_t handle) {
         float dx = (w - dw) * 0.5f;
         float dy = (h - dh) * 0.5f;
 
+        float img_clip_top = g_reader_overlay ? 92.0f : 0.0f;
+        float img_clip_bot = h;
+        if (g_reader_overlay) {
+            if (g_quick_sheet) {
+                img_clip_bot = h - 336.0f - 44.0f;
+            } else {
+                img_clip_bot = h - 84.0f - 44.0f;
+            }
+        }
+        float img_clip_h = img_clip_bot - img_clip_top;
+        if (img_clip_h < 0.0f) img_clip_h = 0.0f;
+
         memset(&images[mn], 0, sizeof(ImageInst));
         images[mn].rect = (blood_f32x4){ dx, dy, dw, dh };
-        images[mn].clip = (blood_f32x4){ 0.0f, 0.0f, w, h };
+        images[mn].clip = (blood_f32x4){ 0.0f, img_clip_top, w, img_clip_h };
         images[mn].uv = (blood_f32x4){ 0.0f, 0.0f, 1.0f, 1.0f };
         images[mn].tint = (blood_f16x4){ (_Float16)1.0f, (_Float16)1.0f, (_Float16)1.0f, (_Float16)1.0f };
         images[mn].image = g_page_image_id;
@@ -821,7 +833,9 @@ static void render_reader_frame(uint64_t handle) {
 
             float sh_h = 336.0f;
             float sh_y = h - sh_h - 44.0f;
+            uint32_t border_col = (g_theme_mode == 0) ? 0xE4E0D8u : 0x2A2D32u;
             quads[qn++] = make_quad(0.0f, sh_y, w, sh_h + 44.0f, 16.0f, sheet_bg);
+            quads[qn++] = make_quad(0.0f, sh_y, w, 1.0f, 0.0f, border_col);
 
             toff = append_text(text_buf, &tcur, sizeof(text_buf), "Quick settings", &tlen);
             runs[rn++] = make_text(pad, sh_y + 18.0f, w - 100.0f, 22.0f, toff, tlen, 16.0f, 2u, 0u, txt_primary);
