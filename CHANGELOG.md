@@ -5,6 +5,18 @@ All notable changes to BloodRead will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-28
+
+### Changed
+- Upgraded toolchain and locked all 15 Blood dependencies to **Blood `v0.0.26`** (`package.lock`, GitHub Actions `Blood Tests` and `Release APK` workflows, and `README.md`).
+- Verified vendored Android Vulkan host (`android_app/android/host/*.{c,h,inc}`, `android_app/android/java/`, and `android_app/ui_host_abi_gen.h`) matches `v0.0.26` with zero diffs.
+- Added the `blood.so` listing badge to `README.md`.
+- Bumped app version to `0.2.0` (`versionCode` `2`).
+
+### Verified
+- `blood check .` passed (`ok: check`) and `blood test tests/` passed `15/15`.
+- Signed `arm64-v8a` APK built cleanly (`463,732 B`, stripped `libbloodread.so`: `357,088 B`) and launched on the Android 17 emulator (`emulator-5554`, `1323 ms` cold start, no app errors or crashes).
+
 ## [0.1.0] - 2026-12-27
 
 ### Added

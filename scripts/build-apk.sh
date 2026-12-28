@@ -49,7 +49,7 @@ mapfile -t CLASS_FILES < <(find "$WORK/classes" -name "*.class" | sort)
 "$BT/aapt2" compile --dir "$ROOT/native/res" -o "$WORK/res.zip"
 "$BT/aapt2" link -I "$ANDROID_JAR" --manifest "$ROOT/native/AndroidManifest.xml" \
   --min-sdk-version 28 --target-sdk-version 35 \
-  --version-code 1 --version-name "${VERSION_NAME:-0.1.0}" \
+  --version-code 2 --version-name "${VERSION_NAME:-0.2.0}" \
   "$WORK/res.zip" \
   -o "$WORK/unsigned.apk"
 
