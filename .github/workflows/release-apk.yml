@@ -40,6 +40,7 @@ jobs:
         env:
           VERSION_NAME: ${{ github.ref_name }}
         run: |
+          blood pkg fetch
           chmod +x scripts/build-apk.sh
           ./scripts/build-apk.sh
 

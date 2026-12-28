@@ -26,5 +26,6 @@ jobs:
       - name: Check and test core Blood package
         run: |
           blood --version
+          blood pkg fetch
           blood check .
           blood test tests/
