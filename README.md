@@ -3,6 +3,7 @@
 [![Blood Tests](https://github.com/vinny/bloodread/actions/workflows/blood-tests.yml/badge.svg)](https://github.com/vinny/bloodread/actions/workflows/blood-tests.yml)
 [![Release APK](https://github.com/vinny/bloodread/actions/workflows/release-apk.yml/badge.svg)](https://github.com/vinny/bloodread/actions/workflows/release-apk.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Listed on blood.so](https://blood.so/badges/vinny--bloodread.svg)](https://blood.so/project/vinny--bloodread/?utm_source=github&utm_medium=badge)
 
 Lightweight Android reader for manga, comics (`CBZ/ZIP` + `ComicInfo.xml`), PDFs, and EPUBs built with [Blood](https://github.com/anomalyco/blood) and [blood-android-fs](https://github.com/vinny/blood-android-fs).
 
@@ -39,7 +40,7 @@ Grab the latest signed `arm64-v8a` APK from the [Releases page](https://github.c
 
 ## Requirements
 
-- **Blood `v0.0.25`** (pre-alpha; no backwards compatibility guarantee before `1.0`)
+- **Blood `v0.0.26`** (pre-alpha; no backwards compatibility guarantee before `1.0`)
 - **`blood-android-fs` `v0.2.0`** checked out next to this repo (`../blood-android-fs`)
 - **For Android builds:** Android NDK (`arm64-v8a`) and SDK build-tools
 
