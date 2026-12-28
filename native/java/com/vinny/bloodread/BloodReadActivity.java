@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.view.WindowManager;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -289,6 +290,34 @@ public class BloodReadActivity extends Activity {
 
     public int getLastPageHeight() {
         return lastPageH;
+    }
+
+    public void setKeepScreenOn(final boolean keepOn) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (keepOn) {
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            }
+        });
+    }
+
+    public void clearTempCache() {
+        try {
+            File dir = getCacheDir();
+            if (dir == null) return;
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                if (tempZipFile != null && f.equals(tempZipFile)) continue;
+                if (f.isFile()) {
+                    f.delete();
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     public void savePrefInt(String key, int value) {

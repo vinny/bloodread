@@ -69,6 +69,8 @@ static jmethodID g_load_str_mid = NULL;
 static jmethodID g_save_prog_mid = NULL;
 static jmethodID g_load_page_mid = NULL;
 static jmethodID g_load_last_book_mid = NULL;
+static jmethodID g_keep_screen_mid = NULL;
+static jmethodID g_clear_cache_mid = NULL;
 
 static int32_t g_theme_mode = 0; /* 0=Light, 1=Dark, 2=OLED */
 static uint64_t g_active_handle = 1u;
@@ -97,7 +99,11 @@ static char g_status_toast[160];
 /* Reader state. */
 static bool g_in_reader = false;
 static bool g_reader_overlay = false;
+static bool g_quick_sheet = false;
 static bool g_reader_rtl = false;
+static int32_t g_fit_mode = 0;      /* 0=Fit width, 1=Fit height, 2=Original */
+static bool g_keep_screen_on = true;
+static char g_sheet_note[64];
 static char g_book_title[NAME_CAP];
 static char g_book_uri[URI_CAP];
 static char g_book_fmt[8];
@@ -251,8 +257,30 @@ static void cache_activity_methods(void) {
         env, cls, "saveBookProgress", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)V");
     g_load_page_mid = (*env)->GetMethodID(env, cls, "loadBookPage", "(Ljava/lang/String;)I");
     g_load_last_book_mid = (*env)->GetMethodID(env, cls, "loadLastBook", "()Ljava/lang/String;");
+    g_keep_screen_mid = (*env)->GetMethodID(env, cls, "setKeepScreenOn", "(Z)V");
+    g_clear_cache_mid = (*env)->GetMethodID(env, cls, "clearTempCache", "()V");
     (*env)->DeleteLocalRef(env, cls);
 
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void apply_keep_screen_on(bool on) {
+    if (!g_activity || !g_keep_screen_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    (*env)->CallVoidMethod(env, g_activity, g_keep_screen_mid, (jboolean)(on ? JNI_TRUE : JNI_FALSE));
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void invoke_clear_cache(void) {
+    if (!g_activity || !g_clear_cache_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    (*env)->CallVoidMethod(env, g_activity, g_clear_cache_mid);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
 }
@@ -635,6 +663,8 @@ static void close_active_book(uint64_t handle) {
     g_page_uploaded = false;
     g_in_reader = false;
     g_reader_overlay = false;
+    g_quick_sheet = false;
+    g_sheet_note[0] = '\0';
     g_pending_page = -1;
     g_book_total_pages = 0;
     g_book_page = 0;
@@ -718,16 +748,26 @@ static void render_reader_frame(uint64_t handle) {
     uint32_t accent = bloodread_palette_accent(g_theme_mode);
     uint32_t fg = 0xF2F2F3u;
 
-    QuadInst quads[6];
+    QuadInst quads[24];
     ImageInst images[1];
-    TextRun runs[6];
-    char text_buf[512];
+    TextRun runs[24];
+    char text_buf[1024];
     uint32_t qn = 0, mn = 0, rn = 0, tcur = 0, tlen = 0, toff = 0;
 
     quads[qn++] = make_quad(0.0f, 0.0f, w, h, 0.0f, reader_bg);
 
     if (g_page_uploaded && g_page_tex_w > 0 && g_page_tex_h > 0) {
-        float scale = fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h);
+        float scale;
+        if (g_fit_mode == 0) {
+            /* Fit width */
+            scale = w / (float)g_page_tex_w;
+        } else if (g_fit_mode == 1) {
+            /* Fit height */
+            scale = h / (float)g_page_tex_h;
+        } else {
+            /* Original (fit inside viewport without upscaling) */
+            scale = fminf(1.0f, fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h));
+        }
         float dw = (float)g_page_tex_w * scale;
         float dh = (float)g_page_tex_h * scale;
         float dx = (w - dw) * 0.5f;
@@ -744,35 +784,110 @@ static void render_reader_frame(uint64_t handle) {
     }
 
     if (g_reader_overlay) {
-        /* Top bar. */
         quads[qn++] = make_quad_alpha(0.0f, 0.0f, w, 92.0f, 0.0f, reader_bg, 0.90f);
 
         toff = append_text(text_buf, &tcur, sizeof(text_buf), "< Back", &tlen);
         runs[rn++] = make_text(pad, 48.0f, 72.0f, 28.0f, toff, tlen, 15.0f, 1u, 0u, fg);
 
         toff = append_text(text_buf, &tcur, sizeof(text_buf), g_book_title, &tlen);
-        runs[rn++] = make_text(pad + 76.0f, 48.0f, w - pad * 2.0f - 140.0f, 28.0f, toff, tlen, 15.0f, 1u, 0u, fg);
+        runs[rn++] = make_text(pad + 76.0f, 48.0f, w - pad * 2.0f - 160.0f, 28.0f, toff, tlen, 15.0f, 1u, 0u, fg);
 
-        const char *dir_lbl = g_reader_rtl ? "RTL" : "LTR";
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), dir_lbl, &tlen);
-        runs[rn++] = make_text(w - 68.0f, 48.0f, 52.0f, 28.0f, toff, tlen, 13.0f, 1u, 2u, accent);
+        toff = append_text(text_buf, &tcur, sizeof(text_buf), "Settings", &tlen);
+        runs[rn++] = make_text(w - 88.0f, 48.0f, 72.0f, 28.0f, toff, tlen, 14.0f, 1u, 2u, accent);
 
-        /* Bottom bar with crimson progress bar and page counter. */
-        float bar_h = 84.0f;
-        float bar_y = h - bar_h - 44.0f;
-        quads[qn++] = make_quad_alpha(0.0f, bar_y, w, bar_h + 44.0f, 0.0f, reader_bg, 0.90f);
+        if (!g_quick_sheet) {
+            float bar_h = 84.0f;
+            float bar_y = h - bar_h - 44.0f;
+            quads[qn++] = make_quad_alpha(0.0f, bar_y, w, bar_h + 44.0f, 0.0f, reader_bg, 0.90f);
 
-        float track_w = w - pad * 2.0f;
-        float frac = (g_book_total_pages > 0)
-            ? ((float)(g_book_page + 1) / (float)g_book_total_pages)
-            : 0.0f;
-        quads[qn++] = make_quad(pad, bar_y + 18.0f, track_w, 3.0f, 2.0f, 0x2A2D32u);
-        quads[qn++] = make_quad(pad, bar_y + 18.0f, track_w * frac, 3.0f, 2.0f, accent);
+            float track_w = w - pad * 2.0f;
+            float frac = (g_book_total_pages > 0)
+                ? ((float)(g_book_page + 1) / (float)g_book_total_pages)
+                : 0.0f;
+            quads[qn++] = make_quad(pad, bar_y + 18.0f, track_w, 3.0f, 2.0f, 0x2A2D32u);
+            quads[qn++] = make_quad(pad, bar_y + 18.0f, track_w * frac, 3.0f, 2.0f, accent);
 
-        char counter[48];
-        snprintf(counter, sizeof(counter), "%d / %d", g_book_page + 1, g_book_total_pages);
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), counter, &tlen);
-        runs[rn++] = make_text(pad, bar_y + 34.0f, track_w, 24.0f, toff, tlen, 14.0f, 1u, 1u, fg);
+            char counter[48];
+            snprintf(counter, sizeof(counter), "%d / %d", g_book_page + 1, g_book_total_pages);
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), counter, &tlen);
+            runs[rn++] = make_text(pad, bar_y + 34.0f, track_w, 24.0f, toff, tlen, 14.0f, 1u, 1u, fg);
+        } else {
+            /* Quick Settings bottom sheet: 3 sections (Display, System, Cache & Reset). */
+            uint32_t sheet_bg = bloodread_palette_surface(g_theme_mode);
+            uint32_t elevated = (g_theme_mode == 0) ? 0xF0EDE6u : ((g_theme_mode == 1) ? 0x24272Bu : 0x141418u);
+            uint32_t accent_soft = (g_theme_mode == 0) ? 0xF7EAEAu : ((g_theme_mode == 1) ? 0x2D1B1Bu : 0x221212u);
+            uint32_t txt_primary = bloodread_palette_text(g_theme_mode);
+            uint32_t txt_sec = (g_theme_mode == 0) ? 0x5F6268u : ((g_theme_mode == 1) ? 0xA1A4AAu : 0x8E9196u);
+
+            float sh_h = 336.0f;
+            float sh_y = h - sh_h - 44.0f;
+            quads[qn++] = make_quad(0.0f, sh_y, w, sh_h + 44.0f, 16.0f, sheet_bg);
+
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Quick settings", &tlen);
+            runs[rn++] = make_text(pad, sh_y + 18.0f, w - 100.0f, 22.0f, toff, tlen, 16.0f, 2u, 0u, txt_primary);
+
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Done", &tlen);
+            runs[rn++] = make_text(w - 76.0f, sh_y + 18.0f, 60.0f, 22.0f, toff, tlen, 14.0f, 1u, 2u, accent);
+
+            /* Section 1: Display */
+            float y = sh_y + 56.0f;
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Display", &tlen);
+            runs[rn++] = make_text(pad, y, w - pad * 2.0f, 16.0f, toff, tlen, 11.0f, 1u, 0u, txt_sec);
+            y += 22.0f;
+
+            static const char *fit_labels[3] = { "Fit width", "Fit height", "Original" };
+            float chip_w3 = (w - pad * 2.0f - 16.0f) / 3.0f;
+            for (int32_t i = 0; i < 3; i++) {
+                float cx = pad + (float)i * (chip_w3 + 8.0f);
+                bool active = (g_fit_mode == i);
+                quads[qn++] = make_quad(cx, y, chip_w3, 36.0f, 8.0f, active ? accent_soft : elevated);
+                toff = append_text(text_buf, &tcur, sizeof(text_buf), fit_labels[i], &tlen);
+                runs[rn++] = make_text(cx, y + 10.0f, chip_w3, 16.0f, toff, tlen, 12.0f, 1u, 1u, active ? accent : txt_sec);
+            }
+            y += 44.0f;
+
+            static const char *dir_labels[2] = { "LTR", "RTL" };
+            float chip_w2 = (w - pad * 2.0f - 8.0f) / 2.0f;
+            for (int32_t i = 0; i < 2; i++) {
+                float cx = pad + (float)i * (chip_w2 + 8.0f);
+                bool active = ((i == 1) == g_reader_rtl);
+                quads[qn++] = make_quad(cx, y, chip_w2, 36.0f, 8.0f, active ? accent_soft : elevated);
+                toff = append_text(text_buf, &tcur, sizeof(text_buf), dir_labels[i], &tlen);
+                runs[rn++] = make_text(cx, y + 10.0f, chip_w2, 16.0f, toff, tlen, 12.0f, 1u, 1u, active ? accent : txt_sec);
+            }
+            y += 52.0f;
+
+            /* Section 2: System */
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), "System", &tlen);
+            runs[rn++] = make_text(pad, y, w - pad * 2.0f, 16.0f, toff, tlen, 11.0f, 1u, 0u, txt_sec);
+            y += 22.0f;
+
+            static const char *th_labels[3] = { "Light", "Dark", "OLED" };
+            for (int32_t i = 0; i < 3; i++) {
+                float cx = pad + (float)i * (chip_w3 + 8.0f);
+                bool active = (g_theme_mode == i);
+                quads[qn++] = make_quad(cx, y, chip_w3, 36.0f, 8.0f, active ? accent_soft : elevated);
+                toff = append_text(text_buf, &tcur, sizeof(text_buf), th_labels[i], &tlen);
+                runs[rn++] = make_text(cx, y + 10.0f, chip_w3, 16.0f, toff, tlen, 12.0f, 1u, 1u, active ? accent : txt_sec);
+            }
+            y += 44.0f;
+
+            const char *keep_lbl = g_keep_screen_on ? "Keep screen on: On" : "Keep screen on: Off";
+            quads[qn++] = make_quad(pad, y, w - pad * 2.0f, 36.0f, 8.0f, g_keep_screen_on ? accent_soft : elevated);
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), keep_lbl, &tlen);
+            runs[rn++] = make_text(pad, y + 10.0f, w - pad * 2.0f, 16.0f, toff, tlen, 12.0f, 1u, 1u,
+                g_keep_screen_on ? accent : txt_sec);
+            y += 50.0f;
+
+            /* Section 3: Cache & Reset (max 1 filled button per modal). */
+            quads[qn++] = make_quad(pad, y, chip_w2, 44.0f, 8.0f, elevated);
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Clear cache", &tlen);
+            runs[rn++] = make_text(pad, y + 13.0f, chip_w2, 18.0f, toff, tlen, 13.0f, 1u, 1u, txt_primary);
+
+            quads[qn++] = make_quad(pad + chip_w2 + 8.0f, y, chip_w2, 44.0f, 8.0f, accent);
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Reset defaults", &tlen);
+            runs[rn++] = make_text(pad + chip_w2 + 8.0f, y + 13.0f, chip_w2, 18.0f, toff, tlen, 13.0f, 1u, 1u, 0xFFFFFFu);
+        }
     }
 
     blood_ui_present_frame(
@@ -1059,6 +1174,10 @@ uint64_t blood_android_open(const uint8_t *snapshot, size_t snapshot_len) {
     g_theme_mode = load_pref_int("theme_mode", 0) % 3;
     if (g_theme_mode < 0) g_theme_mode = 0;
     g_reader_rtl = (load_pref_int("reader_rtl", 0) != 0);
+    g_fit_mode = load_pref_int("fit_mode", 0) % 3;
+    if (g_fit_mode < 0) g_fit_mode = 0;
+    g_keep_screen_on = (load_pref_int("keep_screen_on", 1) != 0);
+    apply_keep_screen_on(g_keep_screen_on);
     restore_tree_uri();
     restore_last_book();
     if (g_has_tree) {
@@ -1161,15 +1280,85 @@ uint32_t blood_android_event(
         float y = (float)b / 16.0f;
 
         if (g_in_reader) {
+            if (g_reader_overlay && g_quick_sheet) {
+                float pad = 16.0f;
+                float sh_h = 336.0f;
+                float sh_y = g_height_dp - sh_h - 44.0f;
+                if (y < sh_y) {
+                    g_quick_sheet = false;
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                }
+                /* Done button */
+                if (y <= sh_y + 48.0f && x >= g_width_dp - 88.0f) {
+                    g_quick_sheet = false;
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                }
+                float chip_w3 = (g_width_dp - pad * 2.0f - 16.0f) / 3.0f;
+                float chip_w2 = (g_width_dp - pad * 2.0f - 8.0f) / 2.0f;
+                float ry_fit = sh_y + 78.0f;
+                float ry_dir = ry_fit + 44.0f;
+                float ry_theme = ry_dir + 74.0f;
+                float ry_keep = ry_theme + 44.0f;
+                float ry_actions = ry_keep + 50.0f;
+
+                if (y >= ry_fit && y <= ry_fit + 36.0f) {
+                    int32_t i = (int32_t)((x - pad) / (chip_w3 + 8.0f));
+                    if (i >= 0 && i < 3) {
+                        g_fit_mode = i;
+                        save_pref_int("fit_mode", g_fit_mode);
+                        g_dirty = true;
+                        return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                    }
+                } else if (y >= ry_dir && y <= ry_dir + 36.0f) {
+                    g_reader_rtl = (x >= pad + chip_w2 + 4.0f);
+                    save_pref_int("reader_rtl", g_reader_rtl ? 1 : 0);
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                } else if (y >= ry_theme && y <= ry_theme + 36.0f) {
+                    int32_t i = (int32_t)((x - pad) / (chip_w3 + 8.0f));
+                    if (i >= 0 && i < 3) {
+                        g_theme_mode = i;
+                        save_pref_int("theme_mode", g_theme_mode);
+                        g_dirty = true;
+                        return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
+                    }
+                } else if (y >= ry_keep && y <= ry_keep + 36.0f) {
+                    g_keep_screen_on = !g_keep_screen_on;
+                    save_pref_int("keep_screen_on", g_keep_screen_on ? 1 : 0);
+                    apply_keep_screen_on(g_keep_screen_on);
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                } else if (y >= ry_actions && y <= ry_actions + 44.0f) {
+                    if (x < pad + chip_w2 + 4.0f) {
+                        invoke_clear_cache();
+                        __android_log_print(ANDROID_LOG_INFO, TAG, "cleared temp cache");
+                    } else {
+                        g_fit_mode = 0;
+                        g_reader_rtl = false;
+                        g_theme_mode = 0;
+                        g_keep_screen_on = true;
+                        save_pref_int("fit_mode", 0);
+                        save_pref_int("reader_rtl", 0);
+                        save_pref_int("theme_mode", 0);
+                        save_pref_int("keep_screen_on", 1);
+                        apply_keep_screen_on(true);
+                        __android_log_print(ANDROID_LOG_INFO, TAG, "reset defaults");
+                    }
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                }
+                return 0u;
+            }
             if (g_reader_overlay && y <= 92.0f) {
                 if (x <= 120.0f) {
                     close_active_book(handle);
                     g_dirty = true;
                     return BLOOD_ANDROID_REQ_WANTS_FRAME;
                 }
-                if (x >= g_width_dp - 88.0f) {
-                    g_reader_rtl = !g_reader_rtl;
-                    save_pref_int("reader_rtl", g_reader_rtl ? 1 : 0);
+                if (x >= g_width_dp - 104.0f) {
+                    g_quick_sheet = true;
                     g_dirty = true;
                     return BLOOD_ANDROID_REQ_WANTS_FRAME;
                 }
