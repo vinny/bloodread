@@ -1,6 +1,8 @@
 package com.vinny.bloodread;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -18,6 +20,7 @@ import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.view.KeyEvent;
 import android.view.WindowManager;
+import android.widget.EditText;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -45,6 +48,7 @@ public class BloodReadActivity extends Activity {
     public static final int EV_FOLDER_CANCELLED = 1002;
     public static final int EV_VOL_NEXT = 1003;
     public static final int EV_VOL_PREV = 1004;
+    public static final int EV_SEARCH_QUERY = 1005;
 
     private volatile boolean readerActive = false;
     private volatile boolean volumeKeysEnabled = true;
@@ -485,6 +489,42 @@ public class BloodReadActivity extends Activity {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    public void openSearchDialog(final String initialQuery) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                final EditText input = new EditText(BloodReadActivity.this);
+                input.setSingleLine(true);
+                input.setHint("Filter by title...");
+                if (initialQuery != null && !initialQuery.isEmpty()) {
+                    input.setText(initialQuery);
+                    input.setSelection(initialQuery.length());
+                }
+                new AlertDialog.Builder(BloodReadActivity.this)
+                    .setTitle("Search")
+                    .setView(input)
+                    .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            String q = input.getText() != null ? input.getText().toString().trim() : "";
+                            if (bloodView != null) {
+                                bloodView.postEvent(EV_SEARCH_QUERY, q.getBytes(StandardCharsets.UTF_8));
+                            }
+                        }
+                    })
+                    .setNegativeButton("Clear", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            if (bloodView != null) {
+                                bloodView.postEvent(EV_SEARCH_QUERY, new byte[0]);
+                            }
+                        }
+                    })
+                    .show();
+            }
+        });
     }
 
     public void setVolumeKeysEnabled(boolean enabled) {

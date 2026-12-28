@@ -19,6 +19,7 @@
 #define BLOODREAD_EV_FOLDER_CANCELLED 1002
 #define BLOODREAD_EV_VOL_NEXT         1003
 #define BLOODREAD_EV_VOL_PREV         1004
+#define BLOODREAD_EV_SEARCH_QUERY     1005
 
 #define MAX_TREE_ENTRIES 64
 #define MAX_CRUMBS       12
@@ -85,6 +86,7 @@ static jmethodID g_manga_dir_mid = NULL;
 static jmethodID g_cover_mid = NULL;
 static jmethodID g_cover_w_mid = NULL;
 static jmethodID g_cover_h_mid = NULL;
+static jmethodID g_search_mid = NULL;
 static int32_t g_cached_covers = 0;
 
 static int32_t g_theme_mode = 0; /* 0=Light, 1=Dark, 2=OLED */
@@ -108,6 +110,7 @@ static bool g_did_drag = false;
 
 static bool g_in_library = true; /* true = Library grid, false = Folders tree */
 static int32_t g_filter = 0;     /* 0=All, 1=Comics, 2=PDF, 3=EPUB */
+static char g_search_query[64];
 
 static char g_status_toast[160];
 
@@ -283,6 +286,7 @@ static void cache_activity_methods(void) {
     g_cover_mid = (*env)->GetMethodID(env, cls, "extractCoverThumbnail", "(Ljava/lang/String;Ljava/lang/String;II)[B");
     g_cover_w_mid = (*env)->GetMethodID(env, cls, "getLastCoverWidth", "()I");
     g_cover_h_mid = (*env)->GetMethodID(env, cls, "getLastCoverHeight", "()I");
+    g_search_mid = (*env)->GetMethodID(env, cls, "openSearchDialog", "(Ljava/lang/String;)V");
     (*env)->DeleteLocalRef(env, cls);
 
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
@@ -533,6 +537,18 @@ static void restore_tree_uri(void) {
         if (uri) (*env)->ReleaseStringUTFChars(env, jres, uri);
         (*env)->DeleteLocalRef(env, jres);
     }
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void launch_search_dialog(void) {
+    if (!g_activity || !g_search_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    jstring jq = (*env)->NewStringUTF(env, g_search_query);
+    (*env)->CallVoidMethod(env, g_activity, g_search_mid, jq);
+    (*env)->DeleteLocalRef(env, jq);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
 }
 
@@ -1025,8 +1041,30 @@ static void render_reader_frame(uint64_t handle) {
         0u, 0u);
 }
 
+static bool contains_ci(const char *hay, const char *needle) {
+    if (!needle || needle[0] == '\0') return true;
+    size_t nl = strlen(needle);
+    size_t hl = strlen(hay);
+    if (nl > hl) return false;
+    for (size_t i = 0; i + nl <= hl; i++) {
+        bool ok = true;
+        for (size_t j = 0; j < nl; j++) {
+            char a = hay[i + j];
+            char b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) { ok = false; break; }
+        }
+        if (ok) return true;
+    }
+    return false;
+}
+
 static bool matches_filter(const FolderEntry *e, int32_t filter) {
     if (e->is_dir) return false;
+    if (g_search_query[0] != '\0' && !contains_ci(e->name, g_search_query)) {
+        return false;
+    }
     if (filter == 0) return true;
     if (filter == 1) {
         return strcmp(e->format_tag, "CBZ") == 0 ||
@@ -1169,6 +1207,16 @@ static void render_frame(uint64_t handle) {
                 runs[rn++] = make_text(cx, list_top + 8.0f, chip_ws[f], 16.0f,
                     toff, tlen, 12.0f, 1u, 1u, active ? accent : text_secondary);
                 cx += chip_ws[f] + 8.0f;
+            }
+            /* Search button aligned on the right of the filter chip row. */
+            const char *s_lbl = (g_search_query[0] != '\0') ? g_search_query : "Search";
+            float sw = w - pad - cx;
+            if (sw >= 64.0f) {
+                bool s_active = (g_search_query[0] != '\0');
+                quads[qn++] = make_quad(cx, list_top, sw, 32.0f, 8.0f, s_active ? accent_soft : elevated);
+                toff = append_text(text_buf, &tcur, sizeof(text_buf), s_lbl, &tlen);
+                runs[rn++] = make_text(cx, list_top + 8.0f, sw, 16.0f,
+                    toff, tlen, 12.0f, 1u, 1u, s_active ? accent : text_secondary);
             }
             list_top += 44.0f;
 
@@ -1396,6 +1444,15 @@ uint32_t blood_android_event(
                 return BLOOD_ANDROID_REQ_WANTS_FRAME;
             }
             return 0u;
+        }
+        if (a == BLOODREAD_EV_SEARCH_QUERY) {
+            size_t n = (text != NULL && text_len > 0) ? (text_len < sizeof(g_search_query) - 1 ? text_len : sizeof(g_search_query) - 1) : 0;
+            if (n > 0) memcpy(g_search_query, text, n);
+            g_search_query[n] = '\0';
+            g_scroll_y = 0.0f;
+            g_dirty = true;
+            __android_log_print(ANDROID_LOG_INFO, TAG, "search query='%s'", g_search_query);
+            return BLOOD_ANDROID_REQ_WANTS_FRAME;
         }
         if (a == BLOODREAD_EV_FOLDER_GRANTED && text != NULL && text_len > 0) {
             size_t n = text_len < URI_CAP - 1 ? text_len : URI_CAP - 1;
@@ -1657,6 +1714,10 @@ uint32_t blood_android_event(
                         return BLOOD_ANDROID_REQ_WANTS_FRAME;
                     }
                     cx += chip_ws[f] + 8.0f;
+                }
+                if (x >= cx && x <= g_width_dp - 16.0f) {
+                    launch_search_dialog();
+                    return 0u;
                 }
                 return 0u;
             }
