@@ -1446,6 +1446,9 @@ uint32_t blood_android_event(
                     if (i >= 0 && i < 3) {
                         g_theme_mode = i;
                         save_pref_int("theme_mode", g_theme_mode);
+                        if (strcmp(g_book_fmt, "EPUB") == 0) {
+                            g_pending_page = g_book_page;
+                        }
                         g_dirty = true;
                         return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
                     }
@@ -1469,6 +1472,9 @@ uint32_t blood_android_event(
                         save_pref_int("theme_mode", 0);
                         save_pref_int("keep_screen_on", 1);
                         apply_keep_screen_on(true);
+                        if (strcmp(g_book_fmt, "EPUB") == 0) {
+                            g_pending_page = g_book_page;
+                        }
                         __android_log_print(ANDROID_LOG_INFO, TAG, "reset defaults");
                     }
                     g_dirty = true;
