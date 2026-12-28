@@ -685,10 +685,11 @@ public class BloodReadActivity extends Activity {
      *   3: moon (Dark)          4: circle-dot (OLED) 5: folder
      *   6: search               7: grid (Library)
      *   8: sync (refresh-cw)    9: change-folder (folder-plus)
+     *  10: check (Done)
      */
     public byte[] buildIconAtlas() {
         final int cell = 64;
-        final int count = 10;
+        final int count = 11;
         Bitmap bmp = Bitmap.createBitmap(cell * count, cell, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         c.drawColor(Color.TRANSPARENT);
@@ -823,6 +824,16 @@ public class BloodReadActivity extends Activity {
             c.drawPath(f, p);
             c.drawLine(ox + 32, 30, ox + 32, 40, p);
             c.drawLine(ox + 27, 35, ox + 37, 35, p);
+        }
+
+        // 10: check (Done)
+        {
+            float ox = 10 * cell;
+            Path ck = new Path();
+            ck.moveTo(ox + 16, 33);
+            ck.lineTo(ox + 27, 44);
+            ck.lineTo(ox + 48, 21);
+            c.drawPath(ck, p);
         }
 
         ByteBuffer bb = ByteBuffer.allocate(bmp.getByteCount());

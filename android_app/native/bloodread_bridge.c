@@ -320,11 +320,11 @@ static void ensure_icon_atlas(uint64_t handle) {
     }
     if (jbytes != NULL) {
         jsize len = (*env)->GetArrayLength(env, jbytes);
-        if (len == 640 * 64 * 4) {
+        if (len == 704 * 64 * 4) {
             jbyte *ptr = (*env)->GetByteArrayElements(env, jbytes, NULL);
             if (ptr != NULL) {
                 uint64_t id = blood_ui_image(
-                    handle, 0u, (const uint8_t *)ptr, (uint64_t)len, 640u, 64u);
+                    handle, 0u, (const uint8_t *)ptr, (uint64_t)len, 704u, 64u);
                 (*env)->ReleaseByteArrayElements(env, jbytes, ptr, JNI_ABORT);
                 if (id > 0u) g_icon_atlas_id = (uint32_t)id;
             }
@@ -337,8 +337,8 @@ static void ensure_icon_atlas(uint64_t handle) {
 static ImageInst make_icon(int32_t icon_idx, float x, float y, float size, uint32_t rgb) {
     ImageInst m;
     memset(&m, 0, sizeof(m));
-    float u0 = (float)icon_idx / 10.0f;
-    float u1 = (float)(icon_idx + 1) / 10.0f;
+    float u0 = (float)icon_idx / 11.0f;
+    float u1 = (float)(icon_idx + 1) / 11.0f;
     m.rect = (blood_f32x4){ x, y, size, size };
     m.clip = (blood_f32x4){ 0.0f, 0.0f, g_width_dp, g_height_dp };
     m.uv = (blood_f32x4){ u0, 0.0f, u1, 1.0f };
@@ -1021,8 +1021,10 @@ static void render_reader_frame(uint64_t handle) {
             toff = append_text(text_buf, &tcur, sizeof(text_buf), "Quick settings", &tlen);
             runs[rn++] = make_text(pad, sh_y + 18.0f, w - 100.0f, 22.0f, toff, tlen, 16.0f, 2u, 0u, txt_primary);
 
-            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Done", &tlen);
-            runs[rn++] = make_text(w - 76.0f, sh_y + 18.0f, 60.0f, 22.0f, toff, tlen, 14.0f, 1u, 2u, accent);
+            uint32_t check_green = (g_theme_mode == 0) ? 0x2E7D32u : 0x4CAF50u;
+            if (g_icon_atlas_id != 0u && mn < 8) {
+                images[mn++] = make_icon(10, w - pad - 24.0f, sh_y + 16.0f, 24.0f, check_green);
+            }
 
             /* Section 1: Display */
             float y = sh_y + 56.0f;
