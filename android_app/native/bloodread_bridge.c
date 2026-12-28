@@ -61,6 +61,13 @@ static jmethodID g_render_page_mid = NULL;
 static jmethodID g_last_w_mid = NULL;
 static jmethodID g_last_h_mid = NULL;
 static jmethodID g_close_book_mid = NULL;
+static jmethodID g_save_int_mid = NULL;
+static jmethodID g_load_int_mid = NULL;
+static jmethodID g_save_str_mid = NULL;
+static jmethodID g_load_str_mid = NULL;
+static jmethodID g_save_prog_mid = NULL;
+static jmethodID g_load_page_mid = NULL;
+static jmethodID g_load_last_book_mid = NULL;
 
 static int32_t g_theme_mode = 0; /* 0=Light, 1=Dark, 2=OLED */
 static uint64_t g_active_handle = 1u;
@@ -88,6 +95,8 @@ static bool g_in_reader = false;
 static bool g_reader_overlay = false;
 static bool g_reader_rtl = false;
 static char g_book_title[NAME_CAP];
+static char g_book_uri[URI_CAP];
+static char g_book_fmt[8];
 static int32_t g_book_page = 0;
 static int32_t g_book_total_pages = 0;
 static int32_t g_page_tex_w = 0;
@@ -95,6 +104,14 @@ static int32_t g_page_tex_h = 0;
 static uint32_t g_page_image_id = 0u;
 static bool g_page_uploaded = false;
 static int32_t g_pending_page = -1;
+
+/* Last book record for the "Continue reading" card. */
+static bool g_has_last_book = false;
+static char g_last_book_uri[URI_CAP];
+static char g_last_book_name[NAME_CAP];
+static char g_last_book_fmt[8];
+static int32_t g_last_book_page = 0;
+static int32_t g_last_book_total = 0;
 
 static float srgb_to_linear(uint8_t c) {
     float x = (float)c / 255.0f;
@@ -222,9 +239,175 @@ static void cache_activity_methods(void) {
     g_last_w_mid = (*env)->GetMethodID(env, cls, "getLastPageWidth", "()I");
     g_last_h_mid = (*env)->GetMethodID(env, cls, "getLastPageHeight", "()I");
     g_close_book_mid = (*env)->GetMethodID(env, cls, "closeBook", "()V");
+    g_save_int_mid = (*env)->GetMethodID(env, cls, "savePrefInt", "(Ljava/lang/String;I)V");
+    g_load_int_mid = (*env)->GetMethodID(env, cls, "loadPrefInt", "(Ljava/lang/String;I)I");
+    g_save_str_mid = (*env)->GetMethodID(env, cls, "savePrefString", "(Ljava/lang/String;Ljava/lang/String;)V");
+    g_load_str_mid = (*env)->GetMethodID(env, cls, "loadPrefString", "(Ljava/lang/String;)Ljava/lang/String;");
+    g_save_prog_mid = (*env)->GetMethodID(
+        env, cls, "saveBookProgress", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)V");
+    g_load_page_mid = (*env)->GetMethodID(env, cls, "loadBookPage", "(Ljava/lang/String;)I");
+    g_load_last_book_mid = (*env)->GetMethodID(env, cls, "loadLastBook", "()Ljava/lang/String;");
     (*env)->DeleteLocalRef(env, cls);
 
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void save_pref_int(const char *key, int32_t val) {
+    if (!g_activity || !g_save_int_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    jstring jkey = (*env)->NewStringUTF(env, key);
+    (*env)->CallVoidMethod(env, g_activity, g_save_int_mid, jkey, (jint)val);
+    (*env)->DeleteLocalRef(env, jkey);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static int32_t load_pref_int(const char *key, int32_t def_val) {
+    if (!g_activity || !g_load_int_mid) return def_val;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return def_val;
+    jstring jkey = (*env)->NewStringUTF(env, key);
+    jint v = (*env)->CallIntMethod(env, g_activity, g_load_int_mid, jkey, (jint)def_val);
+    (*env)->DeleteLocalRef(env, jkey);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        v = def_val;
+    }
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+    return (int32_t)v;
+}
+
+static void save_pref_str(const char *key, const char *val) {
+    if (!g_activity || !g_save_str_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    jstring jkey = (*env)->NewStringUTF(env, key);
+    jstring jval = val ? (*env)->NewStringUTF(env, val) : NULL;
+    (*env)->CallVoidMethod(env, g_activity, g_save_str_mid, jkey, jval);
+    (*env)->DeleteLocalRef(env, jkey);
+    if (jval) (*env)->DeleteLocalRef(env, jval);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void save_book_progress(void) {
+    if (!g_in_reader || g_book_uri[0] == '\0' || !g_activity || !g_save_prog_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    jstring juri = (*env)->NewStringUTF(env, g_book_uri);
+    jstring jname = (*env)->NewStringUTF(env, g_book_title);
+    jstring jfmt = (*env)->NewStringUTF(env, g_book_fmt);
+    (*env)->CallVoidMethod(
+        env, g_activity, g_save_prog_mid,
+        juri, jname, jfmt, (jint)g_book_page, (jint)g_book_total_pages);
+    (*env)->DeleteLocalRef(env, juri);
+    (*env)->DeleteLocalRef(env, jname);
+    (*env)->DeleteLocalRef(env, jfmt);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+
+    g_has_last_book = true;
+    snprintf(g_last_book_uri, URI_CAP, "%s", g_book_uri);
+    snprintf(g_last_book_name, NAME_CAP, "%s", g_book_title);
+    snprintf(g_last_book_fmt, sizeof(g_last_book_fmt), "%s", g_book_fmt);
+    g_last_book_page = g_book_page;
+    g_last_book_total = g_book_total_pages;
+}
+
+static int32_t load_book_page(const char *uri) {
+    if (!uri || uri[0] == '\0' || !g_activity || !g_load_page_mid) return 0;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return 0;
+    jstring juri = (*env)->NewStringUTF(env, uri);
+    jint p = (*env)->CallIntMethod(env, g_activity, g_load_page_mid, juri);
+    (*env)->DeleteLocalRef(env, juri);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        p = 0;
+    }
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+    return p > 0 ? (int32_t)p : 0;
+}
+
+static void restore_last_book(void) {
+    g_has_last_book = false;
+    if (!g_activity || !g_load_last_book_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    jstring jres = (jstring)(*env)->CallObjectMethod(env, g_activity, g_load_last_book_mid);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        jres = NULL;
+    }
+    if (jres) {
+        const char *tsv = (*env)->GetStringUTFChars(env, jres, NULL);
+        if (tsv && tsv[0] != '\0') {
+            char line[1024];
+            snprintf(line, sizeof(line), "%s", tsv);
+            char *f0 = line;
+            char *t1 = strchr(f0, '\t');
+            if (t1) {
+                *t1++ = '\0';
+                char *t2 = strchr(t1, '\t');
+                if (t2) {
+                    *t2++ = '\0';
+                    char *t3 = strchr(t2, '\t');
+                    if (t3) {
+                        *t3++ = '\0';
+                        char *t4 = strchr(t3, '\t');
+                        if (t4) {
+                            *t4++ = '\0';
+                            g_has_last_book = true;
+                            snprintf(g_last_book_uri, URI_CAP, "%s", f0);
+                            snprintf(g_last_book_name, NAME_CAP, "%s", t1);
+                            snprintf(g_last_book_fmt, sizeof(g_last_book_fmt), "%s", t2);
+                            g_last_book_page = atoi(t3);
+                            g_last_book_total = atoi(t4);
+                        }
+                    }
+                }
+            }
+        }
+        if (tsv) (*env)->ReleaseStringUTFChars(env, jres, tsv);
+        (*env)->DeleteLocalRef(env, jres);
+    }
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void extract_folder_name(const char *uri, char *out, size_t out_cap);
+
+static void restore_tree_uri(void) {
+    if (!g_activity || !g_load_str_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    jstring jkey = (*env)->NewStringUTF(env, "tree_uri");
+    jstring jres = (jstring)(*env)->CallObjectMethod(env, g_activity, g_load_str_mid, jkey);
+    (*env)->DeleteLocalRef(env, jkey);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        jres = NULL;
+    }
+    if (jres) {
+        const char *uri = (*env)->GetStringUTFChars(env, jres, NULL);
+        if (uri && uri[0] != '\0') {
+            snprintf(g_tree_uri, URI_CAP, "%s", uri);
+            g_has_tree = true;
+            g_crumb_count = 1;
+            extract_folder_name(g_tree_uri, g_crumbs[0].name, NAME_CAP);
+            snprintf(g_crumbs[0].uri, URI_CAP, "%s", g_tree_uri);
+        }
+        if (uri) (*env)->ReleaseStringUTFChars(env, jres, uri);
+        (*env)->DeleteLocalRef(env, jres);
+    }
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
 }
 
@@ -384,14 +567,14 @@ static void refresh_current_folder(void) {
     }
 }
 
-static void open_selected_book(const FolderEntry *e) {
+static void open_book_by_fields(const char *uri, const char *name, const char *fmt) {
     if (!g_activity || !g_open_book_mid) return;
     bool attached = false;
     JNIEnv *env = get_jni_env(&attached);
     if (!env) return;
 
-    jstring juri = (*env)->NewStringUTF(env, e->uri);
-    jstring jfmt = (*env)->NewStringUTF(env, e->format_tag);
+    jstring juri = (*env)->NewStringUTF(env, uri);
+    jstring jfmt = (*env)->NewStringUTF(env, fmt);
     jint pages = (*env)->CallIntMethod(env, g_activity, g_open_book_mid, juri, jfmt);
     (*env)->DeleteLocalRef(env, juri);
     (*env)->DeleteLocalRef(env, jfmt);
@@ -403,25 +586,39 @@ static void open_selected_book(const FolderEntry *e) {
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
 
     if (pages > 0) {
+        int32_t saved_page = load_book_page(uri);
+        if (saved_page >= pages) saved_page = pages - 1;
+        if (saved_page < 0) saved_page = 0;
+
         g_in_reader = true;
         g_reader_overlay = false;
-        g_book_page = 0;
+        g_book_page = saved_page;
         g_book_total_pages = pages;
-        g_pending_page = 0;
+        g_pending_page = saved_page;
         g_page_uploaded = false;
         g_status_toast[0] = '\0';
-        snprintf(g_book_title, sizeof(g_book_title), "%s", e->name);
-        __android_log_print(ANDROID_LOG_INFO, TAG, "opened %s (%s): %d pages", e->name, e->format_tag, pages);
+        snprintf(g_book_title, sizeof(g_book_title), "%s", name);
+        snprintf(g_book_uri, sizeof(g_book_uri), "%s", uri);
+        snprintf(g_book_fmt, sizeof(g_book_fmt), "%s", fmt);
+        save_book_progress();
+        __android_log_print(ANDROID_LOG_INFO, TAG, "opened %s (%s): page %d/%d", name, fmt, saved_page + 1, pages);
     } else if (pages == -2) {
         snprintf(g_status_toast, sizeof(g_status_toast), "This file is password-protected.");
     } else if (pages == -3) {
-        snprintf(g_status_toast, sizeof(g_status_toast), "%s reader coming next.", e->format_tag);
+        snprintf(g_status_toast, sizeof(g_status_toast), "%s reader coming next.", fmt);
     } else {
-        snprintf(g_status_toast, sizeof(g_status_toast), "Could not open %s.", e->name);
+        snprintf(g_status_toast, sizeof(g_status_toast), "Could not open %s.", name);
     }
 }
 
+static void open_selected_book(const FolderEntry *e) {
+    open_book_by_fields(e->uri, e->name, e->format_tag);
+}
+
 static void close_active_book(uint64_t handle) {
+    if (g_in_reader) {
+        save_book_progress();
+    }
     if (g_page_image_id != 0u) {
         blood_ui_image_release(handle, (uint64_t)g_page_image_id);
         g_page_image_id = 0u;
@@ -481,6 +678,7 @@ static void upload_pending_page(uint64_t handle) {
                     g_page_tex_h = ph;
                     g_page_uploaded = true;
                     g_book_page = target;
+                    save_book_progress();
                 }
             }
         }
@@ -647,6 +845,35 @@ static void render_frame(uint64_t handle) {
         runs[rn++] = make_text(pad, HEADER_H + 10.0f, w - pad * 2.0f, 20.0f, toff, tlen, 12.0f, 1u, 0u, text_secondary);
 
         float list_top = HEADER_H + CRUMB_H + 8.0f;
+        if (g_has_last_book) {
+            float card_h = 74.0f;
+            quads[qn++] = make_quad(pad, list_top, w - pad * 2.0f, card_h, 8.0f, surface);
+
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Continue reading", &tlen);
+            runs[rn++] = make_text(pad + 12.0f, list_top + 10.0f, w - pad * 2.0f - 24.0f, 14.0f,
+                toff, tlen, 11.0f, 1u, 0u, text_secondary);
+
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), g_last_book_name, &tlen);
+            runs[rn++] = make_text(pad + 12.0f, list_top + 26.0f, w - pad * 2.0f - 24.0f, 20.0f,
+                toff, tlen, 15.0f, 2u, 0u, text_primary);
+
+            char sub[64];
+            snprintf(sub, sizeof(sub), "Page %d of %d  %s",
+                g_last_book_page + 1, g_last_book_total, g_last_book_fmt);
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), sub, &tlen);
+            runs[rn++] = make_text(pad + 12.0f, list_top + 46.0f, w - pad * 2.0f - 24.0f, 16.0f,
+                toff, tlen, 11.0f, 1u, 0u, text_secondary);
+
+            float track_w = w - pad * 2.0f - 24.0f;
+            float frac = (g_last_book_total > 0)
+                ? ((float)(g_last_book_page + 1) / (float)g_last_book_total)
+                : 0.0f;
+            uint32_t track_col = (g_theme_mode == 0) ? 0xE4E0D8u : 0x2A2D32u;
+            quads[qn++] = make_quad(pad + 12.0f, list_top + card_h - 8.0f, track_w, 3.0f, 2.0f, track_col);
+            quads[qn++] = make_quad(pad + 12.0f, list_top + card_h - 8.0f, track_w * frac, 3.0f, 2.0f, accent);
+
+            list_top += card_h + 12.0f;
+        }
         float list_h = h - list_top - 48.0f;
 
         if (g_entry_count == 0) {
@@ -717,10 +944,20 @@ jint JNI_OnLoad(JavaVM *vm, void *reserved) {
 
 __attribute__((visibility("default")))
 uint64_t blood_android_open(const uint8_t *snapshot, size_t snapshot_len) {
-    if (snapshot != NULL && snapshot_len >= 1) {
-        g_theme_mode = snapshot[0] % 3;
-    }
+    (void)snapshot;
+    (void)snapshot_len;
     cache_activity_methods();
+    g_theme_mode = load_pref_int("theme_mode", 0) % 3;
+    if (g_theme_mode < 0) g_theme_mode = 0;
+    g_reader_rtl = (load_pref_int("reader_rtl", 0) != 0);
+    restore_tree_uri();
+    restore_last_book();
+    if (g_has_tree) {
+        refresh_current_folder();
+    }
+    __android_log_print(ANDROID_LOG_INFO, TAG,
+        "restored theme=%d rtl=%d has_tree=%d has_last=%d",
+        g_theme_mode, g_reader_rtl ? 1 : 0, g_has_tree ? 1 : 0, g_has_last_book ? 1 : 0);
     g_dirty = true;
     return g_active_handle;
 }
@@ -764,6 +1001,7 @@ uint32_t blood_android_event(
             g_crumb_count = 1;
             extract_folder_name(g_tree_uri, g_crumbs[0].name, NAME_CAP);
             snprintf(g_crumbs[0].uri, URI_CAP, "%s", g_tree_uri);
+            save_pref_str("tree_uri", g_tree_uri);
             g_status_toast[0] = '\0';
             refresh_current_folder();
             g_dirty = true;
@@ -822,6 +1060,7 @@ uint32_t blood_android_event(
                 }
                 if (x >= g_width_dp - 88.0f) {
                     g_reader_rtl = !g_reader_rtl;
+                    save_pref_int("reader_rtl", g_reader_rtl ? 1 : 0);
                     g_dirty = true;
                     return BLOOD_ANDROID_REQ_WANTS_FRAME;
                 }
@@ -847,6 +1086,7 @@ uint32_t blood_android_event(
         if (y <= HEADER_H) {
             if (x >= g_width_dp - 80.0f) {
                 g_theme_mode = (g_theme_mode + 1) % 3;
+                save_pref_int("theme_mode", g_theme_mode);
                 g_dirty = true;
                 return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
             }
@@ -875,6 +1115,15 @@ uint32_t blood_android_event(
         }
 
         float list_top = HEADER_H + CRUMB_H + 8.0f;
+        if (g_has_last_book) {
+            float card_h = 74.0f;
+            if (y >= list_top && y <= list_top + card_h) {
+                open_book_by_fields(g_last_book_uri, g_last_book_name, g_last_book_fmt);
+                g_dirty = true;
+                return BLOOD_ANDROID_REQ_WANTS_FRAME;
+            }
+            list_top += card_h + 12.0f;
+        }
         if (y >= list_top) {
             int32_t idx = (int32_t)((y - list_top + g_scroll_y) / (ROW_H + ROW_GAP));
             if (idx >= 0 && idx < g_entry_count) {

@@ -2,6 +2,7 @@ package com.vinny.bloodread;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -38,6 +39,8 @@ public class BloodReadActivity extends Activity {
     public static final int EV_FOLDER_CANCELLED = 1002;
 
     private static final int BLOOD_VIEW_ID = 0x424C5244;
+    private static final String PREFS_NAME = "bloodread_prefs";
+    private static final String PROG_PREFIX = "page_";
 
     private BloodView bloodView;
 
@@ -286,6 +289,65 @@ public class BloodReadActivity extends Activity {
 
     public int getLastPageHeight() {
         return lastPageH;
+    }
+
+    public void savePrefInt(String key, int value) {
+        if (key == null) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        prefs.edit().putInt(key, value).apply();
+    }
+
+    public int loadPrefInt(String key, int defaultValue) {
+        if (key == null) return defaultValue;
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        return prefs.getInt(key, defaultValue);
+    }
+
+    public void savePrefString(String key, String value) {
+        if (key == null) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (value == null) {
+            prefs.edit().remove(key).apply();
+        } else {
+            prefs.edit().putString(key, value).apply();
+        }
+    }
+
+    public String loadPrefString(String key) {
+        if (key == null) return "";
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String v = prefs.getString(key, "");
+        return v != null ? v : "";
+    }
+
+    public void saveBookProgress(String uri, String name, String fmt, int page, int total) {
+        if (uri == null || uri.isEmpty()) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        prefs.edit()
+            .putInt(PROG_PREFIX + uri, Math.max(0, page))
+            .putString("last_book_uri", uri)
+            .putString("last_book_name", sanitizeField(name))
+            .putString("last_book_fmt", sanitizeField(fmt))
+            .putInt("last_book_page", Math.max(0, page))
+            .putInt("last_book_total", Math.max(0, total))
+            .apply();
+    }
+
+    public int loadBookPage(String uri) {
+        if (uri == null || uri.isEmpty()) return 0;
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        return Math.max(0, prefs.getInt(PROG_PREFIX + uri, 0));
+    }
+
+    public String loadLastBook() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String uri = prefs.getString("last_book_uri", "");
+        if (uri == null || uri.isEmpty()) return "";
+        String name = sanitizeField(prefs.getString("last_book_name", ""));
+        String fmt = sanitizeField(prefs.getString("last_book_fmt", ""));
+        int page = Math.max(0, prefs.getInt("last_book_page", 0));
+        int total = Math.max(0, prefs.getInt("last_book_total", 0));
+        return uri + "\t" + name + "\t" + fmt + "\t" + page + "\t" + total;
     }
 
     public void closeBook() {
