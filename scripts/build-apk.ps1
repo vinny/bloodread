@@ -61,9 +61,13 @@ try {
     & "$Bt\d8.bat" --min-api 28 --lib $AndroidJar --output "$Work\dex" @ClassFiles
     if ($LASTEXITCODE -ne 0) { throw "d8 failed with exit code $LASTEXITCODE" }
 
+    & "$Bt\aapt2.exe" compile --dir "$Root\native\res" -o "$Work\res.zip"
+    if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed with exit code $LASTEXITCODE" }
+
     & "$Bt\aapt2.exe" link -I $AndroidJar --manifest "$Root\native\AndroidManifest.xml" `
         --min-sdk-version 28 --target-sdk-version 35 `
         --version-code 1 --version-name 0.1.0 `
+        "$Work\res.zip" `
         -o "$Work\unsigned.apk"
     if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed with exit code $LASTEXITCODE" }
 
