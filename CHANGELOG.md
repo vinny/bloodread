@@ -42,3 +42,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Fit height` mode now scales wide pages to fit within both axes (`min(w/tw, h/th)`) so edges are no longer clipped.
 - `EPUB` pagination now measures real `StaticLayout` line heights instead of a fixed character estimate, eliminating cut-off trailing lines across pages.
 - Minimalist multi-density BloodRead launcher icon (`mdpi` → `xxxhdpi`, warm paper `#F7F5F0` + crimson `#9B2C2C` open book and bookmark) wired via `aapt2 compile` (`455,540 B` APK, `311 ms` cold start).
+- Vector BloodRead brand icon rendered beside `Library` in the home header, `EPUB` font scaling (`A-` / `A+`, persisted `80%–150%` with proportional `StaticLayout` repagination), and a chapter picker (`EV_JUMP_PAGE`) in the `Reader` top bar (`459,636 B` APK, `372 ms` cold start).

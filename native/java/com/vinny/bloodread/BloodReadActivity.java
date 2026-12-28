@@ -62,6 +62,7 @@ public class BloodReadActivity extends Activity {
     public static final int EV_VOL_NEXT = 1003;
     public static final int EV_VOL_PREV = 1004;
     public static final int EV_SEARCH_QUERY = 1005;
+    public static final int EV_JUMP_PAGE = 1006;
 
     private volatile boolean readerActive = false;
     private volatile boolean volumeKeysEnabled = true;
@@ -88,6 +89,9 @@ public class BloodReadActivity extends Activity {
     private int lastCoverW = 0;
     private int lastCoverH = 0;
     private List<String> epubPages = new ArrayList<>();
+    private List<String> epubChapterTitles = new ArrayList<>();
+    private List<Integer> epubChapterPages = new ArrayList<>();
+    private int epubFontScale = 100; // 80..150
     private boolean activeIsEpub = false;
 
     @Override
@@ -351,7 +355,8 @@ public class BloodReadActivity extends Activity {
                 tempZipFile = tmp;
                 activeZip = new ZipFile(tmp);
                 activeIsEpub = true;
-                epubPages = extractEpubPages(activeZip);
+                epubFontScale = Math.max(80, Math.min(150, loadPrefInt("epub_font_scale", 100)));
+                epubPages = extractEpubPages(activeZip, epubFontScale, epubChapterTitles, epubChapterPages);
                 activePageCount = epubPages.size();
                 readerActive = (activePageCount > 0);
                 return activePageCount > 0 ? activePageCount : -1;
@@ -402,7 +407,8 @@ public class BloodReadActivity extends Activity {
 
                 TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
                 paint.setColor(fgColor);
-                paint.setTextSize(Math.max(24f, w * 0.044f));
+                float baseSize = Math.max(24f, w * 0.044f);
+                paint.setTextSize(baseSize * (epubFontScale / 100.0f));
 
                 String pageText = epubPages.get(pageIndex);
                 StaticLayout layout = StaticLayout.Builder
@@ -471,6 +477,105 @@ public class BloodReadActivity extends Activity {
 
     public int getLastPageWidth() {
         return lastPageW;
+    }
+
+    public int repaginateEpub(int newScalePct, int currentPage) {
+        if (!activeIsEpub || activeZip == null) return activePageCount;
+        int clamped = Math.max(80, Math.min(150, newScalePct));
+        epubFontScale = clamped;
+        savePrefInt("epub_font_scale", clamped);
+        int oldTotal = Math.max(1, epubPages.size());
+        float frac = (float) Math.max(0, currentPage) / (float) oldTotal;
+        epubPages = extractEpubPages(activeZip, epubFontScale, epubChapterTitles, epubChapterPages);
+        activePageCount = epubPages.size();
+        int mapped = Math.round(frac * Math.max(0, activePageCount - 1));
+        return Math.max(0, Math.min(Math.max(0, activePageCount - 1), mapped));
+    }
+
+    public int getActivePageCount() {
+        return activePageCount;
+    }
+
+    public void openChapterPicker() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (epubChapterTitles.isEmpty()) return;
+                final String[] items = epubChapterTitles.toArray(new String[0]);
+                new android.app.AlertDialog.Builder(BloodReadActivity.this)
+                    .setTitle("Chapters")
+                    .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface dialog, int which) {
+                            if (which >= 0 && which < epubChapterPages.size() && bloodView != null) {
+                                int p = epubChapterPages.get(which);
+                                String payload = String.valueOf(p);
+                                bloodView.postEvent(EV_JUMP_PAGE, payload.getBytes(StandardCharsets.UTF_8));
+                            }
+                        }
+                    })
+                    .show();
+            }
+        });
+    }
+
+    public byte[] buildBrandLogo() {
+        final int s = 128;
+        Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(Color.TRANSPARENT);
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.085f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setColor(Color.WHITE);
+        fill.setStyle(Paint.Style.FILL);
+
+        float cx = s * 0.5f;
+        float topY = s * 0.18f;
+        float botY = s * 0.84f;
+        float outer = s * 0.40f;
+        float dip = s * 0.08f;
+
+        Path left = new Path();
+        left.moveTo(cx, topY + dip);
+        left.lineTo(cx - outer, topY);
+        left.lineTo(cx - outer, botY - dip);
+        left.lineTo(cx, botY);
+        left.close();
+        c.drawPath(left, p);
+
+        Path right = new Path();
+        right.moveTo(cx, topY + dip);
+        right.lineTo(cx + outer, topY);
+        right.lineTo(cx + outer, botY - dip);
+        right.lineTo(cx, botY);
+        right.close();
+        c.drawPath(right, p);
+
+        // Ribbon bookmark
+        float bmW = s * 0.13f;
+        float bmX = cx + s * 0.11f;
+        float bmTop = topY + dip * 0.4f;
+        float bmBot = s * 0.62f;
+        Path bm = new Path();
+        bm.moveTo(bmX, bmTop);
+        bm.lineTo(bmX + bmW, bmTop);
+        bm.lineTo(bmX + bmW, bmBot);
+        bm.lineTo(bmX + bmW * 0.5f, bmBot - bmW * 0.45f);
+        bm.lineTo(bmX, bmBot);
+        bm.close();
+        c.drawPath(bm, fill);
+
+        ByteBuffer bb = ByteBuffer.allocate(bmp.getByteCount());
+        bmp.copyPixelsToBuffer(bb);
+        bmp.recycle();
+        return bb.array();
     }
 
     public int getLastPageHeight() {
@@ -937,6 +1042,8 @@ public class BloodReadActivity extends Activity {
         activeIsEpub = false;
         activeMangaDir = -1;
         epubPages.clear();
+        epubChapterTitles.clear();
+        epubChapterPages.clear();
         zipPageNames.clear();
         if (activePdf != null) {
             try { activePdf.close(); } catch (Exception ignored) {}
@@ -956,8 +1063,15 @@ public class BloodReadActivity extends Activity {
         }
     }
 
-    private static List<String> extractEpubPages(ZipFile zip) {
+    private static List<String> extractEpubPages(
+        ZipFile zip,
+        int fontScalePct,
+        List<String> outChapterTitles,
+        List<Integer> outChapterPages
+    ) {
         List<String> pages = new ArrayList<>();
+        outChapterTitles.clear();
+        outChapterPages.clear();
         try {
             // Collect spine-ordered XHTML/HTML entries (fallback to alphabetical if OPF missing).
             List<String> chapterPaths = new ArrayList<>();
@@ -1021,14 +1135,21 @@ public class BloodReadActivity extends Activity {
             final int contentH = pageH - padY * 2;
 
             TextPaint measurePaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
-            measurePaint.setTextSize(Math.max(24f, pageW * 0.044f));
+            float baseSize = Math.max(24f, pageW * 0.044f);
+            measurePaint.setTextSize(baseSize * (fontScalePct / 100.0f));
 
+            int chapNum = 0;
             for (String path : chapterPaths) {
                 ZipEntry e = zip.getEntry(path);
                 if (e == null) continue;
                 String html = new String(readAllBytes(zip.getInputStream(e)), StandardCharsets.UTF_8);
                 String text = stripHtmlToText(html);
                 if (text.isEmpty()) continue;
+
+                chapNum++;
+                String chTitle = extractChapterTitle(html, text, chapNum);
+                outChapterTitles.add(chTitle);
+                outChapterPages.add(pages.size());
 
                 StaticLayout layout = StaticLayout.Builder
                     .obtain(text, 0, text.length(), measurePaint, contentW)
@@ -1056,6 +1177,23 @@ public class BloodReadActivity extends Activity {
             android.util.Log.e("BloodRead", "EPUB parse failed", e);
         }
         return pages;
+    }
+
+    private static String extractChapterTitle(String html, String plainText, int fallbackNum) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile("(?is)<(h1|h2|title)[^>]*>(.*?)</\\1>")
+            .matcher(html);
+        if (m.find()) {
+            String raw = stripHtmlToText(m.group(2)).replace('\n', ' ').trim();
+            if (!raw.isEmpty() && raw.length() <= 60) {
+                return raw;
+            }
+        }
+        String firstLine = plainText.split("\\n")[0].trim();
+        if (!firstLine.isEmpty()) {
+            return firstLine.length() > 48 ? firstLine.substring(0, 48) + "..." : firstLine;
+        }
+        return "Chapter " + fallbackNum;
     }
 
     private static String findAttr(String xml, String name) {
