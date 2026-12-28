@@ -1,6 +1,10 @@
 # BloodRead
 
-Lightweight Android reader for manga, comics, PDFs, EPUBs, and compressed comic archives (`CBZ/ZIP`, `CBR/RAR`, `CB7/7Z`) built with [Blood](https://github.com/anomalyco/blood) and [blood-android-fs](https://github.com/vinny/blood-android-fs).
+[![Blood Tests](https://github.com/vinny/bloodread/actions/workflows/blood-tests.yml/badge.svg)](https://github.com/vinny/bloodread/actions/workflows/blood-tests.yml)
+[![Release APK](https://github.com/vinny/bloodread/actions/workflows/release-apk.yml/badge.svg)](https://github.com/vinny/bloodread/actions/workflows/release-apk.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Lightweight Android reader for manga, comics (`CBZ/ZIP` + `ComicInfo.xml`), PDFs, and EPUBs built with [Blood](https://github.com/anomalyco/blood) and [blood-android-fs](https://github.com/vinny/blood-android-fs).
 
 ## What it aims to do
 
@@ -62,4 +66,4 @@ This project was developed with AI assistance. Review and test the code against 
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).
