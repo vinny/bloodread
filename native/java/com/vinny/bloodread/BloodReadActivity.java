@@ -13,6 +13,9 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.view.WindowManager;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -58,6 +61,8 @@ public class BloodReadActivity extends Activity {
     private int activeMangaDir = -1; // -1=unspecified, 0=LTR, 1=RTL
     private int lastCoverW = 0;
     private int lastCoverH = 0;
+    private List<String> epubPages = new ArrayList<>();
+    private boolean activeIsEpub = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -204,6 +209,28 @@ public class BloodReadActivity extends Activity {
                 return activePageCount > 0 ? activePageCount : -1;
             }
 
+            if ("EPUB".equals(formatTag)) {
+                File tmp = File.createTempFile("bloodread_active_", ".epub", getCacheDir());
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) {
+                        tmp.delete();
+                        return -1;
+                    }
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                tempZipFile = tmp;
+                activeZip = new ZipFile(tmp);
+                activeIsEpub = true;
+                epubPages = extractEpubPages(activeZip);
+                activePageCount = epubPages.size();
+                return activePageCount > 0 ? activePageCount : -1;
+            }
+
             return -3;
         } catch (Exception e) {
             closeBook();
@@ -234,6 +261,33 @@ public class BloodReadActivity extends Activity {
                 } finally {
                     page.close();
                 }
+            } else if (activeIsEpub && pageIndex < epubPages.size()) {
+                int w = Math.min(maxW, 900);
+                int h = Math.min(maxH, 1600);
+                int padX = Math.round(w * 0.08f);
+                int padY = Math.round(h * 0.07f);
+                int theme = loadPrefInt("theme_mode", 0);
+                int bgColor = (theme == 0) ? 0xFFF7F5F0 : ((theme == 1) ? 0xFF121315 : 0xFF000000);
+                int fgColor = (theme == 0) ? 0xFF18181B : ((theme == 1) ? 0xFFF2F2F3 : 0xFFE8E8EA);
+
+                bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(bmp);
+                canvas.drawColor(bgColor);
+
+                TextPaint paint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+                paint.setColor(fgColor);
+                paint.setTextSize(Math.max(24f, w * 0.044f));
+
+                String pageText = epubPages.get(pageIndex);
+                StaticLayout layout = StaticLayout.Builder
+                    .obtain(pageText, 0, pageText.length(), paint, w - padX * 2)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(6f, 1.28f)
+                    .build();
+                canvas.save();
+                canvas.translate(padX, padY);
+                layout.draw(canvas);
+                canvas.restore();
             } else if (activeZip != null) {
                 ZipEntry entry = activeZip.getEntry(zipPageNames.get(pageIndex));
                 if (entry == null) {
@@ -515,6 +569,9 @@ public class BloodReadActivity extends Activity {
         activePageCount = 0;
         lastPageW = 0;
         lastPageH = 0;
+        activeIsEpub = false;
+        activeMangaDir = -1;
+        epubPages.clear();
         zipPageNames.clear();
         if (activePdf != null) {
             try { activePdf.close(); } catch (Exception ignored) {}
@@ -532,6 +589,118 @@ public class BloodReadActivity extends Activity {
             try { tempZipFile.delete(); } catch (Exception ignored) {}
             tempZipFile = null;
         }
+    }
+
+    private static List<String> extractEpubPages(ZipFile zip) {
+        List<String> pages = new ArrayList<>();
+        try {
+            // Collect spine-ordered XHTML/HTML entries (fallback to alphabetical if OPF missing).
+            List<String> chapterPaths = new ArrayList<>();
+            ZipEntry container = zip.getEntry("META-INF/container.xml");
+            if (container != null) {
+                String cxml = new String(readAllBytes(zip.getInputStream(container)), StandardCharsets.UTF_8);
+                String opfPath = findAttr(cxml, "full-path");
+                if (opfPath != null && !opfPath.isEmpty()) {
+                    String baseDir = "";
+                    int slash = opfPath.lastIndexOf('/');
+                    if (slash >= 0) baseDir = opfPath.substring(0, slash + 1);
+                    ZipEntry opfEntry = zip.getEntry(opfPath);
+                    if (opfEntry != null) {
+                        String opf = new String(readAllBytes(zip.getInputStream(opfEntry)), StandardCharsets.UTF_8);
+                        java.util.Map<String, String> manifest = new java.util.HashMap<>();
+                        int idx = 0;
+                        while ((idx = opf.indexOf("<item ", idx)) >= 0) {
+                            int end = opf.indexOf('>', idx);
+                            if (end < 0) break;
+                            String tag = opf.substring(idx, end + 1);
+                            String id = findAttr(tag, "id");
+                            String href = findAttr(tag, "href");
+                            if (id != null && href != null) {
+                                manifest.put(id, baseDir + href);
+                            }
+                            idx = end + 1;
+                        }
+                        idx = 0;
+                        while ((idx = opf.indexOf("<itemref ", idx)) >= 0) {
+                            int end = opf.indexOf('>', idx);
+                            if (end < 0) break;
+                            String tag = opf.substring(idx, end + 1);
+                            String idref = findAttr(tag, "idref");
+                            String path = (idref != null) ? manifest.get(idref) : null;
+                            if (path != null && zip.getEntry(path) != null) {
+                                chapterPaths.add(path);
+                            }
+                            idx = end + 1;
+                        }
+                    }
+                }
+            }
+            if (chapterPaths.isEmpty()) {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry e = entries.nextElement();
+                    String low = e.getName().toLowerCase(Locale.US);
+                    if (!e.isDirectory() && (low.endsWith(".xhtml") || low.endsWith(".html") || low.endsWith(".htm"))) {
+                        chapterPaths.add(e.getName());
+                    }
+                }
+                Collections.sort(chapterPaths, String.CASE_INSENSITIVE_ORDER);
+            }
+
+            // Extract plain text and split into readable ~750-char pages.
+            final int CHARS_PER_PAGE = 750;
+            for (String path : chapterPaths) {
+                ZipEntry e = zip.getEntry(path);
+                if (e == null) continue;
+                String html = new String(readAllBytes(zip.getInputStream(e)), StandardCharsets.UTF_8);
+                String text = stripHtmlToText(html);
+                if (text.isEmpty()) continue;
+                int start = 0;
+                while (start < text.length()) {
+                    int end = Math.min(text.length(), start + CHARS_PER_PAGE);
+                    if (end < text.length()) {
+                        int nl = text.lastIndexOf('\n', end);
+                        int sp = text.lastIndexOf(' ', end);
+                        if (nl > start + 300) end = nl;
+                        else if (sp > start + 300) end = sp;
+                    }
+                    String chunk = text.substring(start, end).trim();
+                    if (!chunk.isEmpty()) pages.add(chunk);
+                    start = end;
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.e("BloodRead", "EPUB parse failed", e);
+        }
+        return pages;
+    }
+
+    private static String findAttr(String xml, String name) {
+        String key = name + "=\"";
+        int i = xml.indexOf(key);
+        if (i < 0) return null;
+        i += key.length();
+        int j = xml.indexOf('"', i);
+        return (j > i) ? xml.substring(i, j) : null;
+    }
+
+    private static String stripHtmlToText(String html) {
+        // Remove <script>, <style>, and <head> blocks.
+        String s = html
+            .replaceAll("(?is)<head[^>]*>.*?</head>", "")
+            .replaceAll("(?is)<script[^>]*>.*?</script>", "")
+            .replaceAll("(?is)<style[^>]*>.*?</style>", "")
+            .replaceAll("(?i)<br\\s*/?>", "\n")
+            .replaceAll("(?i)</(p|div|h1|h2|h3|h4|h5|h6|li|blockquote)>", "\n\n")
+            .replaceAll("<[^>]+>", "");
+        s = s.replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'");
+        return s.replaceAll("[ \\t\\r]+", " ").replaceAll("\\n{3,}", "\n\n").trim();
     }
 
     private static byte[] readAllBytes(InputStream in) throws Exception {
