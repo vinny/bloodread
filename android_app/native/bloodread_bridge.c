@@ -939,23 +939,29 @@ static void render_reader_frame(uint64_t handle) {
     quads[qn++] = make_quad(0.0f, 0.0f, w, h, 0.0f, reader_bg);
 
     if (g_page_uploaded && g_page_tex_w > 0 && g_page_tex_h > 0) {
+        /* Reserve tiny safe margins so the top progress bar and corner counter never cut text. */
+        float safe_top = 6.0f;
+        float safe_bot = 28.0f;
+        float avail_h = h - safe_top - safe_bot;
+        if (avail_h < 100.0f) avail_h = h;
+
         float scale;
         if (g_fit_mode == 0) {
-            /* Fit width: fill screen width cleanly. */
+            /* Fit width: fill screen width; allow vertical panning when taller than viewport. */
             scale = w / (float)g_page_tex_w;
         } else if (g_fit_mode == 1) {
-            /* Fit height: fill screen height (pan horizontally when wider than screen). */
-            scale = h / (float)g_page_tex_h;
+            /* Fit height: fit full page cleanly inside safe area without cropping sides or bottom. */
+            scale = fminf(w / (float)g_page_tex_w, avail_h / (float)g_page_tex_h);
         } else {
-            /* Original: fit entire page inside viewport with zero clipping. */
-            scale = fminf(w / (float)g_page_tex_w, h / (float)g_page_tex_h);
+            /* Original: native 1:1 scale capped to safe area so the entire page is readable. */
+            scale = fminf(1.0f, fminf(w / (float)g_page_tex_w, avail_h / (float)g_page_tex_h));
         }
         float dw = (float)g_page_tex_w * scale * g_zoom;
         float dh = (float)g_page_tex_h * scale * g_zoom;
         float dx = (w - dw) * 0.5f + g_pan_x;
-        float dy = (h - dh) * 0.5f + g_pan_y;
+        float dy = safe_top + (avail_h - dh) * 0.5f + g_pan_y;
 
-        float img_clip_top = g_reader_overlay ? 95.0f : 3.0f;
+        float img_clip_top = g_reader_overlay ? 92.0f : 3.0f;
         float img_clip_bot = (g_reader_overlay && g_quick_sheet) ? (h - 336.0f - 44.0f) : h;
         float img_clip_h = img_clip_bot - img_clip_top;
         if (img_clip_h < 0.0f) img_clip_h = 0.0f;
@@ -970,28 +976,29 @@ static void render_reader_frame(uint64_t handle) {
         mn++;
     }
 
-    /* Always-visible thin crimson progress bar glued to top (or right below overlay header). */
-    float bar_y = g_reader_overlay ? 92.0f : 0.0f;
+    /* Progress bar always stays glued to the very top of the screen. */
     float frac = (g_book_total_pages > 0)
         ? ((float)(g_book_page + 1) / (float)g_book_total_pages)
         : 0.0f;
-    quads[qn++] = make_quad(0.0f, bar_y, w, 3.0f, 0.0f, 0x2A2D32u);
-    quads[qn++] = make_quad(0.0f, bar_y, w * frac, 3.0f, 0.0f, accent);
+    quads[qn++] = make_quad(0.0f, 0.0f, w, 3.0f, 0.0f, 0x2A2D32u);
+    quads[qn++] = make_quad(0.0f, 0.0f, w * frac, 3.0f, 0.0f, accent);
 
-    /* Discreet page counter in the bottom corner following LTR (right) / RTL (left). */
+    /* Discreet page counter pill ONLY behind the number (no full-width bottom bar). */
     if (!g_quick_sheet) {
         char counter[48];
         snprintf(counter, sizeof(counter), "%d / %d", g_book_page + 1, g_book_total_pages);
-        uint8_t c_align = g_reader_rtl ? 0u : 2u;
-        float c_x = g_reader_rtl ? 12.0f : (w - 88.0f);
+        float pill_w = 60.0f;
+        float pill_h = 20.0f;
+        float pill_x = g_reader_rtl ? 10.0f : (w - pill_w - 10.0f);
+        float pill_y = h - pill_h - 6.0f;
+        quads[qn++] = make_quad_alpha(pill_x, pill_y, pill_w, pill_h, 6.0f, reader_bg, 0.72f);
         toff = append_text(text_buf, &tcur, sizeof(text_buf), counter, &tlen);
-        TextRun cr = make_text(c_x, h - 26.0f, 76.0f, 18.0f, toff, tlen, 11.0f, 1u, c_align, 0xD4D4D8u);
-        cr.rgba[3] = 190u;
+        TextRun cr = make_text(pill_x, pill_y + 3.0f, pill_w, 14.0f, toff, tlen, 11.0f, 1u, 1u, 0xE4E4E7u);
         runs[rn++] = cr;
     }
 
     if (g_reader_overlay) {
-        quads[qn++] = make_quad_alpha(0.0f, 0.0f, w, 92.0f, 0.0f, reader_bg, 0.90f);
+        quads[qn++] = make_quad_alpha(0.0f, 3.0f, w, 89.0f, 0.0f, reader_bg, 0.90f);
 
         if (g_icon_atlas_id != 0u && mn < 8) {
             images[mn++] = make_icon(0, pad, 44.0f, 24.0f, fg);       /* arrow-left */
