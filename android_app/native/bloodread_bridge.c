@@ -1428,6 +1428,9 @@ uint32_t blood_android_event(
         g_last_touch_x = (float)a / 16.0f;
         g_down_y = (float)b / 16.0f;
         g_last_touch_y = g_down_y;
+        if (g_in_reader && !g_quick_sheet && g_zoom > 1.02f) {
+            return BLOOD_ANDROID_REQ_CAPTURE;
+        }
         return 0u;
     }
 
