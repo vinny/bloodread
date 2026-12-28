@@ -63,6 +63,7 @@ public class BloodReadActivity extends Activity {
     public static final int EV_VOL_PREV = 1004;
     public static final int EV_SEARCH_QUERY = 1005;
     public static final int EV_JUMP_PAGE = 1006;
+    public static final int EV_PDF_RETRY_PW = 1007;
 
     private volatile boolean readerActive = false;
     private volatile boolean volumeKeysEnabled = true;
@@ -85,6 +86,7 @@ public class BloodReadActivity extends Activity {
     private int activePageCount = 0;
     private int lastPageW = 0;
     private int lastPageH = 0;
+    private String pendingPdfPassword = null;
     private int activeMangaDir = -1; // -1=unspecified, 0=LTR, 1=RTL
     private int lastCoverW = 0;
     private int lastCoverH = 0;
@@ -297,10 +299,21 @@ public class BloodReadActivity extends Activity {
                 }
                 activePfd = pfd;
                 try {
-                    activePdf = new PdfRenderer(activePfd);
+                    if (pendingPdfPassword != null && !pendingPdfPassword.isEmpty()
+                        && Build.VERSION.SDK_INT >= 35) {
+                        android.graphics.pdf.LoadParams params = new android.graphics.pdf.LoadParams.Builder()
+                            .setPassword(pendingPdfPassword)
+                            .build();
+                        activePdf = new PdfRenderer(activePfd, params);
+                    } else {
+                        activePdf = new PdfRenderer(activePfd);
+                    }
                 } catch (SecurityException se) {
+                    pendingPdfPassword = null;
                     closeBook();
                     return -2;
+                } finally {
+                    pendingPdfPassword = null;
                 }
                 activePageCount = activePdf.getPageCount();
                 readerActive = (activePageCount > 0);
@@ -494,6 +507,80 @@ public class BloodReadActivity extends Activity {
 
     public int getActivePageCount() {
         return activePageCount;
+    }
+
+    public void openPdfPasswordDialog(final String uri, final String name) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                final EditText input = new EditText(BloodReadActivity.this);
+                input.setSingleLine(true);
+                input.setHint("PDF password");
+                input.setInputType(
+                    android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                );
+                new android.app.AlertDialog.Builder(BloodReadActivity.this)
+                    .setTitle("Protected PDF")
+                    .setMessage(name)
+                    .setView(input)
+                    .setPositiveButton("Unlock", new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface dialog, int which) {
+                            pendingPdfPassword = input.getText() != null ? input.getText().toString() : "";
+                            if (bloodView != null) {
+                                String payload = uri + "\t" + name + "\tPDF";
+                                bloodView.postEvent(EV_PDF_RETRY_PW, payload.getBytes(StandardCharsets.UTF_8));
+                            }
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            }
+        });
+    }
+
+    public void openPdfSearchDialog(final int currentPage) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (activePdf == null) return;
+                final EditText input = new EditText(BloodReadActivity.this);
+                input.setSingleLine(true);
+                input.setHint("Find text in PDF...");
+                new android.app.AlertDialog.Builder(BloodReadActivity.this)
+                    .setTitle("Search PDF")
+                    .setView(input)
+                    .setPositiveButton("Find", new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface dialog, int which) {
+                            String q = input.getText() != null ? input.getText().toString().trim() : "";
+                            if (q.isEmpty() || activePdf == null || Build.VERSION.SDK_INT < 35) return;
+                            int total = activePdf.getPageCount();
+                            for (int step = 1; step <= total; step++) {
+                                int idx = (currentPage + step) % total;
+                                PdfRenderer.Page pg = activePdf.openPage(idx);
+                                try {
+                                    List<android.graphics.pdf.models.PageMatchBounds> matches = pg.searchText(q);
+                                    if (matches != null && !matches.isEmpty()) {
+                                        if (bloodView != null) {
+                                            bloodView.postEvent(
+                                                EV_JUMP_PAGE,
+                                                String.valueOf(idx).getBytes(StandardCharsets.UTF_8)
+                                            );
+                                        }
+                                        return;
+                                    }
+                                } finally {
+                                    pg.close();
+                                }
+                            }
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            }
+        });
     }
 
     public void openChapterPicker() {

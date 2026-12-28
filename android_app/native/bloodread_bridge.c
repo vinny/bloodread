@@ -21,6 +21,7 @@
 #define BLOODREAD_EV_VOL_PREV         1004
 #define BLOODREAD_EV_SEARCH_QUERY     1005
 #define BLOODREAD_EV_JUMP_PAGE        1006
+#define BLOODREAD_EV_PDF_RETRY_PW     1007
 
 #define MAX_TREE_ENTRIES 256
 #define MAX_TREES        8
@@ -95,6 +96,8 @@ static jmethodID g_brand_logo_mid = NULL;
 static jmethodID g_repaginate_mid = NULL;
 static jmethodID g_page_count_mid = NULL;
 static jmethodID g_chapters_mid = NULL;
+static jmethodID g_pdf_pw_mid = NULL;
+static jmethodID g_pdf_search_mid = NULL;
 static uint32_t g_icon_atlas_id = 0u;
 static uint32_t g_logo_id = 0u;
 static int32_t g_epub_font_scale = 100;
@@ -306,6 +309,8 @@ static void cache_activity_methods(void) {
     g_repaginate_mid = (*env)->GetMethodID(env, cls, "repaginateEpub", "(II)I");
     g_page_count_mid = (*env)->GetMethodID(env, cls, "getActivePageCount", "()I");
     g_chapters_mid = (*env)->GetMethodID(env, cls, "openChapterPicker", "()V");
+    g_pdf_pw_mid = (*env)->GetMethodID(env, cls, "openPdfPasswordDialog", "(Ljava/lang/String;Ljava/lang/String;)V");
+    g_pdf_search_mid = (*env)->GetMethodID(env, cls, "openPdfSearchDialog", "(I)V");
     (*env)->DeleteLocalRef(env, cls);
 
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
@@ -345,6 +350,30 @@ static void ensure_brand_logo(uint64_t handle) {
         }
         (*env)->DeleteLocalRef(env, jbytes);
     }
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void launch_pdf_pw_dialog(const char *uri, const char *name) {
+    if (!g_activity || !g_pdf_pw_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    jstring juri = (*env)->NewStringUTF(env, uri);
+    jstring jname = (*env)->NewStringUTF(env, name);
+    (*env)->CallVoidMethod(env, g_activity, g_pdf_pw_mid, juri, jname);
+    (*env)->DeleteLocalRef(env, juri);
+    (*env)->DeleteLocalRef(env, jname);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+static void launch_pdf_search_dialog(void) {
+    if (!g_activity || !g_pdf_search_mid) return;
+    bool attached = false;
+    JNIEnv *env = get_jni_env(&attached);
+    if (!env) return;
+    (*env)->CallVoidMethod(env, g_activity, g_pdf_search_mid, (jint)g_book_page);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
 }
 
@@ -984,6 +1013,7 @@ static void open_book_by_fields(const char *uri, const char *name, const char *f
         __android_log_print(ANDROID_LOG_INFO, TAG, "opened %s (%s): page %d/%d", name, fmt, saved_page + 1, pages);
     } else if (pages == -2) {
         snprintf(g_status_toast, sizeof(g_status_toast), "This file is password-protected.");
+        launch_pdf_pw_dialog(uri, name);
     } else if (pages == -3) {
         snprintf(g_status_toast, sizeof(g_status_toast), "%s reader coming next.", fmt);
     } else {
@@ -1168,15 +1198,18 @@ static void render_reader_frame(uint64_t handle) {
         quads[qn++] = make_quad_alpha(0.0f, 3.0f, w, 89.0f, 0.0f, reader_bg, 0.90f);
 
         if (g_icon_atlas_id != 0u && mn < 8) {
+            bool is_pdf = (strcmp(g_book_fmt, "PDF") == 0);
             images[mn++] = make_icon(0, pad, 44.0f, 24.0f, fg);       /* arrow-left */
             if (is_epub) {
                 images[mn++] = make_icon(7, w - pad - 66.0f, 44.0f, 24.0f, fg); /* chapters */
+            } else if (is_pdf) {
+                images[mn++] = make_icon(6, w - pad - 66.0f, 44.0f, 24.0f, fg); /* search PDF */
             }
             images[mn++] = make_icon(1, w - pad - 24.0f, 44.0f, 24.0f, accent); /* settings gear */
         }
 
         toff = append_text(text_buf, &tcur, sizeof(text_buf), g_book_title, &tlen);
-        runs[rn++] = make_text(pad + 38.0f, 46.0f, w - pad * 2.0f - (is_epub ? 124.0f : 82.0f), 24.0f, toff, tlen, 15.0f, 1u, 0u, fg);
+        runs[rn++] = make_text(pad + 38.0f, 46.0f, w - pad * 2.0f - ((is_epub || strcmp(g_book_fmt, "PDF") == 0) ? 124.0f : 82.0f), 24.0f, toff, tlen, 15.0f, 1u, 0u, fg);
 
         if (g_quick_sheet) {
             /* Quick Settings bottom sheet: 3 sections (Display, System, Cache & Reset). */
@@ -1721,6 +1754,24 @@ uint32_t blood_android_event(
             }
             return 0u;
         }
+        if (a == BLOODREAD_EV_PDF_RETRY_PW && text != NULL && text_len > 0) {
+            char line[1024];
+            size_t n = text_len < sizeof(line) - 1 ? text_len : sizeof(line) - 1;
+            memcpy(line, text, n);
+            line[n] = '\0';
+            char *t1 = strchr(line, '\t');
+            if (t1) {
+                *t1++ = '\0';
+                char *t2 = strchr(t1, '\t');
+                if (t2) {
+                    *t2++ = '\0';
+                    open_book_by_fields(line, t1, t2);
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                }
+            }
+            return 0u;
+        }
         if (a == BLOODREAD_EV_JUMP_PAGE && g_in_reader && text != NULL && text_len > 0) {
             char pbuf[16];
             size_t n = text_len < sizeof(pbuf) - 1 ? text_len : sizeof(pbuf) - 1;
@@ -1944,6 +1995,10 @@ uint32_t blood_android_event(
                 }
                 if (is_epub && x >= g_width_dp - 104.0f && x < g_width_dp - 52.0f) {
                     launch_chapter_picker();
+                    return 0u;
+                }
+                if (strcmp(g_book_fmt, "PDF") == 0 && x >= g_width_dp - 104.0f && x < g_width_dp - 52.0f) {
+                    launch_pdf_search_dialog();
                     return 0u;
                 }
                 if (x >= g_width_dp - 56.0f) {
