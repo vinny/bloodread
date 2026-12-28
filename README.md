@@ -36,8 +36,25 @@ Lightweight Android reader for manga, comics, PDFs, EPUBs, and compressed comic 
 
 ```sh
 blood check
-blood test
+blood test tests/
 ```
+
+## Android build (no Gradle)
+
+```powershell
+pwsh -File scripts/build-apk.ps1
+```
+
+Outputs a signed `arm64-v8a` APK at `dist/bloodread.apk` and cleans `build/` automatically.
+
+### Measured on moto g85 5G (Android 16, API 36)
+
+| Metric | Value |
+| :--- | ---: |
+| Signed debug APK (`dist/bloodread.apk`) | 463,732 B |
+| Stripped `libbloodread.so` | 354,424 B |
+| Cold start (`am start -W`) | ~190–350 ms |
+| Core host tests (`blood test tests/`) | 15/15 passing |
 
 ## AI disclosure
 

@@ -5,7 +5,7 @@ All notable changes to BloodRead will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-27
 
 ### Added
 - Initial project scaffold (`package.blood`, `workspace.blood`, `.gitignore`), vendored `blood-android-fs` `v0.2.0` as a workspace member, and locked 15 Blood dependencies (`ui`, `ui.android`, `zip`, `xml`, `image`, `pdf`).
@@ -45,3 +45,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vector BloodRead brand icon rendered beside `Library` in the home header, `EPUB` font scaling (`A-` / `A+`, persisted `80%–150%` with proportional `StaticLayout` repagination), and a chapter picker (`EV_JUMP_PAGE`) in the `Reader` top bar (`459,636 B` APK, `372 ms` cold start).
 - Multi-folder SAF support (up to 8 persisted `tree_uris` with automatic migration from `tree_uri`), merging books across all granted folders in `Library` while keeping real per-folder browsing in `Folders` (`459,636 B` APK, `317 ms` cold start).
 - Password-protected `PDF` unlock dialog (`PdfRenderer` `LoadParams` on API 35+, never persisted to disk) and in-PDF text search (`Page.searchText`) from the `Reader` top bar (`459,636 B` APK, `348 ms` cold start).
+- Reading layout mode selector (`Single` / `Double` / `Continuous` vertical swipe) in `Quick Settings` → `Display`, persisted in `SharedPreferences` and reset via `Reset defaults` (`463,732 B` APK, `347 ms` cold start on moto g85 5G).
