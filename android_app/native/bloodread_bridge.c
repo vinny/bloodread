@@ -45,6 +45,7 @@ typedef struct FolderEntry {
     char uri[URI_CAP];
     char name[NAME_CAP];
     char format_tag[8];
+    int32_t saved_page;
 } FolderEntry;
 
 typedef struct Crumb {
@@ -87,6 +88,9 @@ static float g_last_touch_y = 0.0f;
 static float g_down_y = 0.0f;
 static bool g_pointer_down = false;
 static bool g_did_drag = false;
+
+static bool g_in_library = true; /* true = Library grid, false = Folders tree */
+static int32_t g_filter = 0;     /* 0=All, 1=Comics, 2=PDF, 3=EPUB */
 
 static char g_status_toast[160];
 
@@ -565,6 +569,11 @@ static void refresh_current_folder(void) {
     if (g_entry_count > 1) {
         qsort(g_entries, (size_t)g_entry_count, sizeof(FolderEntry), compare_entries);
     }
+    for (int32_t i = 0; i < g_entry_count; i++) {
+        if (!g_entries[i].is_dir) {
+            g_entries[i].saved_page = load_book_page(g_entries[i].uri);
+        }
+    }
 }
 
 static void open_book_by_fields(const char *uri, const char *name, const char *fmt) {
@@ -779,6 +788,29 @@ static void render_reader_frame(uint64_t handle) {
         0u, 0u);
 }
 
+static bool matches_filter(const FolderEntry *e, int32_t filter) {
+    if (e->is_dir) return false;
+    if (filter == 0) return true;
+    if (filter == 1) {
+        return strcmp(e->format_tag, "CBZ") == 0 ||
+               strcmp(e->format_tag, "CBR") == 0 ||
+               strcmp(e->format_tag, "CB7") == 0;
+    }
+    if (filter == 2) return strcmp(e->format_tag, "PDF") == 0;
+    if (filter == 3) return strcmp(e->format_tag, "EPUB") == 0;
+    return true;
+}
+
+static int32_t collect_library_indices(int32_t out_idx[MAX_TREE_ENTRIES]) {
+    int32_t n = 0;
+    for (int32_t i = 0; i < g_entry_count && n < MAX_TREE_ENTRIES; i++) {
+        if (matches_filter(&g_entries[i], g_filter)) {
+            out_idx[n++] = i;
+        }
+    }
+    return n;
+}
+
 static void render_frame(uint64_t handle) {
     if (g_in_reader) {
         render_reader_frame(handle);
@@ -824,27 +856,39 @@ static void render_frame(uint64_t handle) {
         toff = append_text(text_buf, &tcur, sizeof(text_buf), "Choose folder", &tlen);
         runs[rn++] = make_text(bx, by + 14.0f, bw, 22.0f, toff, tlen, 14.0f, 1u, 1u, white);
     } else {
-        const char *left_label = (g_crumb_count > 1) ? "< Back" : "Folders";
+        const char *left_label = g_in_library
+            ? "Library"
+            : ((g_crumb_count > 1) ? "< Back" : "Folders");
         toff = append_text(text_buf, &tcur, sizeof(text_buf), left_label, &tlen);
-        runs[rn++] = make_text(pad, 48.0f, w - 160.0f, 32.0f, toff, tlen,
-            (g_crumb_count > 1) ? 16.0f : 22.0f, 2u, 0u, text_primary);
+        runs[rn++] = make_text(pad, 48.0f, w - 180.0f, 32.0f, toff, tlen,
+            (!g_in_library && g_crumb_count > 1) ? 16.0f : 22.0f, 2u, 0u, text_primary);
 
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), "Change", &tlen);
-        runs[rn++] = make_text(w - 148.0f, 48.0f, 68.0f, 32.0f, toff, tlen, 14.0f, 1u, 2u, text_secondary);
+        const char *toggle_lbl = g_in_library ? "Folders" : "Library";
+        toff = append_text(text_buf, &tcur, sizeof(text_buf), toggle_lbl, &tlen);
+        runs[rn++] = make_text(w - 160.0f, 48.0f, 76.0f, 32.0f, toff, tlen, 14.0f, 1u, 2u, text_secondary);
 
         toff = append_text(text_buf, &tcur, sizeof(text_buf), theme_label, &tlen);
         runs[rn++] = make_text(w - 76.0f, 48.0f, 60.0f, 32.0f, toff, tlen, 14.0f, 1u, 2u, accent);
 
-        char crumb_line[256];
-        crumb_line[0] = '\0';
-        for (int32_t i = 0; i < g_crumb_count; i++) {
-            if (i > 0) strncat(crumb_line, " / ", sizeof(crumb_line) - strlen(crumb_line) - 1);
-            strncat(crumb_line, g_crumbs[i].name, sizeof(crumb_line) - strlen(crumb_line) - 1);
-        }
-        toff = append_text(text_buf, &tcur, sizeof(text_buf), crumb_line, &tlen);
-        runs[rn++] = make_text(pad, HEADER_H + 10.0f, w - pad * 2.0f, 20.0f, toff, tlen, 12.0f, 1u, 0u, text_secondary);
+        uint32_t elevated = (g_theme_mode == 0) ? 0xF0EDE6u : ((g_theme_mode == 1) ? 0x24272Bu : 0x141418u);
+        uint32_t accent_soft = (g_theme_mode == 0) ? 0xF7EAEAu : ((g_theme_mode == 1) ? 0x2D1B1Bu : 0x221212u);
 
-        float list_top = HEADER_H + CRUMB_H + 8.0f;
+        float list_top = HEADER_H + 12.0f;
+        if (!g_in_library) {
+            char crumb_line[256];
+            crumb_line[0] = '\0';
+            for (int32_t i = 0; i < g_crumb_count; i++) {
+                if (i > 0) strncat(crumb_line, " / ", sizeof(crumb_line) - strlen(crumb_line) - 1);
+                strncat(crumb_line, g_crumbs[i].name, sizeof(crumb_line) - strlen(crumb_line) - 1);
+            }
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), crumb_line, &tlen);
+            runs[rn++] = make_text(pad, HEADER_H + 10.0f, w - 120.0f, 20.0f, toff, tlen, 12.0f, 1u, 0u, text_secondary);
+
+            toff = append_text(text_buf, &tcur, sizeof(text_buf), "Change", &tlen);
+            runs[rn++] = make_text(w - 84.0f, HEADER_H + 10.0f, 68.0f, 20.0f, toff, tlen, 12.0f, 1u, 2u, accent);
+            list_top = HEADER_H + CRUMB_H + 8.0f;
+        }
+
         if (g_has_last_book) {
             float card_h = 74.0f;
             quads[qn++] = make_quad(pad, list_top, w - pad * 2.0f, card_h, 8.0f, surface);
@@ -874,42 +918,107 @@ static void render_frame(uint64_t handle) {
 
             list_top += card_h + 12.0f;
         }
-        float list_h = h - list_top - 48.0f;
 
-        if (g_entry_count == 0) {
-            toff = append_text(text_buf, &tcur, sizeof(text_buf), "No supported books or subfolders here.", &tlen);
-            runs[rn++] = make_text(pad, list_top + 48.0f, w - pad * 2.0f, 24.0f, toff, tlen, 14.0f, 0u, 1u, text_secondary);
-        } else {
-            for (int32_t i = 0; i < g_entry_count; i++) {
-                float ry = list_top + (float)i * (ROW_H + ROW_GAP) - g_scroll_y;
-                if (ry + ROW_H < list_top || ry > list_top + list_h) continue;
+        if (g_in_library) {
+            /* Single-row filter chips: All, Comics, PDF, EPUB. */
+            static const char *chip_labels[4] = { "All", "Comics", "PDF", "EPUB" };
+            static const float chip_ws[4] = { 52.0f, 76.0f, 52.0f, 60.0f };
+            float cx = pad;
+            for (int32_t f = 0; f < 4; f++) {
+                bool active = (g_filter == f);
+                quads[qn++] = make_quad(cx, list_top, chip_ws[f], 32.0f, 8.0f, active ? accent_soft : elevated);
+                toff = append_text(text_buf, &tcur, sizeof(text_buf), chip_labels[f], &tlen);
+                runs[rn++] = make_text(cx, list_top + 8.0f, chip_ws[f], 16.0f,
+                    toff, tlen, 12.0f, 1u, 1u, active ? accent : text_secondary);
+                cx += chip_ws[f] + 8.0f;
+            }
+            list_top += 44.0f;
 
-                FolderEntry *e = &g_entries[i];
-                quads[qn++] = make_quad_clipped(
-                    pad, ry, w - pad * 2.0f, ROW_H,
-                    0.0f, list_top, w, list_h,
-                    8.0f, surface);
+            /* 3-column 2:3 cover grid. */
+            int32_t lib_idx[MAX_TREE_ENTRIES];
+            int32_t lib_count = collect_library_indices(lib_idx);
+            float list_h = h - list_top - 48.0f;
 
-                char meta[48];
-                if (e->is_dir) {
-                    snprintf(meta, sizeof(meta), "Folder");
-                } else {
-                    char sz[24];
-                    format_size(e->size, sz, sizeof(sz));
-                    snprintf(meta, sizeof(meta), "%s  %s", e->format_tag, sz);
+            if (lib_count == 0) {
+                toff = append_text(text_buf, &tcur, sizeof(text_buf), "No matching books in this folder.", &tlen);
+                runs[rn++] = make_text(pad, list_top + 40.0f, w - pad * 2.0f, 24.0f, toff, tlen, 14.0f, 0u, 1u, text_secondary);
+            } else {
+                float gap = 12.0f;
+                float cover_w = (w - pad * 2.0f - gap * 2.0f) / 3.0f;
+                float cover_h = cover_w * 1.5f;
+                float cell_h = cover_h + 40.0f;
+                for (int32_t pos = 0; pos < lib_count; pos++) {
+                    int32_t row = pos / 3;
+                    int32_t col = pos % 3;
+                    float x = pad + (float)col * (cover_w + gap);
+                    float y = list_top + (float)row * (cell_h + 12.0f) - g_scroll_y;
+                    if (y + cell_h < list_top || y > list_top + list_h) continue;
+
+                    FolderEntry *e = &g_entries[lib_idx[pos]];
+                    quads[qn++] = make_quad_clipped(
+                        x, y, cover_w, cover_h,
+                        0.0f, list_top, w, list_h,
+                        6.0f, elevated);
+
+                    toff = append_text(text_buf, &tcur, sizeof(text_buf), e->format_tag, &tlen);
+                    runs[rn++] = make_text_clipped(
+                        x, y + (cover_h * 0.5f) - 8.0f, cover_w, 18.0f,
+                        0.0f, list_top, w, list_h,
+                        toff, tlen, 12.0f, 2u, 1u, text_secondary);
+
+                    if (e->saved_page > 0) {
+                        quads[qn++] = make_quad_clipped(
+                            x, y + cover_h - 3.0f, cover_w * 0.35f, 3.0f,
+                            0.0f, list_top, w, list_h,
+                            2.0f, accent);
+                    }
+
+                    char short_title[28];
+                    snprintf(short_title, sizeof(short_title), "%.22s", e->name);
+                    toff = append_text(text_buf, &tcur, sizeof(text_buf), short_title, &tlen);
+                    runs[rn++] = make_text_clipped(
+                        x, y + cover_h + 6.0f, cover_w, 18.0f,
+                        0.0f, list_top, w, list_h,
+                        toff, tlen, 12.0f, 1u, 0u, text_primary);
                 }
+            }
+        } else {
+            float list_h = h - list_top - 48.0f;
+            if (g_entry_count == 0) {
+                toff = append_text(text_buf, &tcur, sizeof(text_buf), "No supported books or subfolders here.", &tlen);
+                runs[rn++] = make_text(pad, list_top + 48.0f, w - pad * 2.0f, 24.0f, toff, tlen, 14.0f, 0u, 1u, text_secondary);
+            } else {
+                for (int32_t i = 0; i < g_entry_count; i++) {
+                    float ry = list_top + (float)i * (ROW_H + ROW_GAP) - g_scroll_y;
+                    if (ry + ROW_H < list_top || ry > list_top + list_h) continue;
 
-                toff = append_text(text_buf, &tcur, sizeof(text_buf), e->name, &tlen);
-                runs[rn++] = make_text_clipped(
-                    pad + 12.0f, ry + 10.0f, w - pad * 2.0f - 24.0f, 20.0f,
-                    0.0f, list_top, w, list_h,
-                    toff, tlen, 14.0f, 1u, 0u, text_primary);
+                    FolderEntry *e = &g_entries[i];
+                    quads[qn++] = make_quad_clipped(
+                        pad, ry, w - pad * 2.0f, ROW_H,
+                        0.0f, list_top, w, list_h,
+                        8.0f, surface);
 
-                toff = append_text(text_buf, &tcur, sizeof(text_buf), meta, &tlen);
-                runs[rn++] = make_text_clipped(
-                    pad + 12.0f, ry + 31.0f, w - pad * 2.0f - 24.0f, 16.0f,
-                    0.0f, list_top, w, list_h,
-                    toff, tlen, 11.0f, 1u, 0u, e->is_dir ? accent : text_secondary);
+                    char meta[48];
+                    if (e->is_dir) {
+                        snprintf(meta, sizeof(meta), "Folder");
+                    } else {
+                        char sz[24];
+                        format_size(e->size, sz, sizeof(sz));
+                        snprintf(meta, sizeof(meta), "%s  %s", e->format_tag, sz);
+                    }
+
+                    toff = append_text(text_buf, &tcur, sizeof(text_buf), e->name, &tlen);
+                    runs[rn++] = make_text_clipped(
+                        pad + 12.0f, ry + 10.0f, w - pad * 2.0f - 24.0f, 20.0f,
+                        0.0f, list_top, w, list_h,
+                        toff, tlen, 14.0f, 1u, 0u, text_primary);
+
+                    toff = append_text(text_buf, &tcur, sizeof(text_buf), meta, &tlen);
+                    runs[rn++] = make_text_clipped(
+                        pad + 12.0f, ry + 31.0f, w - pad * 2.0f - 24.0f, 16.0f,
+                        0.0f, list_top, w, list_h,
+                        toff, tlen, 11.0f, 1u, 0u, e->is_dir ? accent : text_secondary);
+                }
             }
         }
 
@@ -1090,11 +1199,13 @@ uint32_t blood_android_event(
                 g_dirty = true;
                 return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
             }
-            if (g_has_tree && x >= g_width_dp - 160.0f) {
-                launch_folder_picker();
-                return 0u;
+            if (g_has_tree && x >= g_width_dp - 170.0f) {
+                g_in_library = !g_in_library;
+                g_scroll_y = 0.0f;
+                g_dirty = true;
+                return BLOOD_ANDROID_REQ_WANTS_FRAME;
             }
-            if (g_has_tree && g_crumb_count > 1 && x <= 140.0f) {
+            if (g_has_tree && !g_in_library && g_crumb_count > 1 && x <= 140.0f) {
                 g_crumb_count--;
                 g_status_toast[0] = '\0';
                 refresh_current_folder();
@@ -1114,7 +1225,15 @@ uint32_t blood_android_event(
             return 0u;
         }
 
-        float list_top = HEADER_H + CRUMB_H + 8.0f;
+        float list_top = HEADER_H + 12.0f;
+        if (!g_in_library) {
+            if (y >= HEADER_H && y <= HEADER_H + CRUMB_H && x >= g_width_dp - 96.0f) {
+                launch_folder_picker();
+                return 0u;
+            }
+            list_top = HEADER_H + CRUMB_H + 8.0f;
+        }
+
         if (g_has_last_book) {
             float card_h = 74.0f;
             if (y >= list_top && y <= list_top + card_h) {
@@ -1124,6 +1243,46 @@ uint32_t blood_android_event(
             }
             list_top += card_h + 12.0f;
         }
+
+        if (g_in_library) {
+            /* Filter chip row hit-test. */
+            if (y >= list_top && y <= list_top + 36.0f) {
+                static const float chip_ws[4] = { 52.0f, 76.0f, 52.0f, 60.0f };
+                float cx = 16.0f;
+                for (int32_t f = 0; f < 4; f++) {
+                    if (x >= cx && x <= cx + chip_ws[f]) {
+                        g_filter = f;
+                        g_scroll_y = 0.0f;
+                        g_dirty = true;
+                        return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                    }
+                    cx += chip_ws[f] + 8.0f;
+                }
+                return 0u;
+            }
+            list_top += 44.0f;
+            if (y >= list_top) {
+                int32_t lib_idx[MAX_TREE_ENTRIES];
+                int32_t lib_count = collect_library_indices(lib_idx);
+                float pad = 16.0f;
+                float gap = 12.0f;
+                float cover_w = (g_width_dp - pad * 2.0f - gap * 2.0f) / 3.0f;
+                float cover_h = cover_w * 1.5f;
+                float cell_h = cover_h + 40.0f;
+                int32_t row = (int32_t)((y - list_top + g_scroll_y) / (cell_h + 12.0f));
+                int32_t col = (int32_t)((x - pad) / (cover_w + gap));
+                if (col >= 0 && col < 3 && row >= 0) {
+                    int32_t pos = row * 3 + col;
+                    if (pos < lib_count) {
+                        open_selected_book(&g_entries[lib_idx[pos]]);
+                        g_dirty = true;
+                        return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                    }
+                }
+            }
+            return 0u;
+        }
+
         if (y >= list_top) {
             int32_t idx = (int32_t)((y - list_top + g_scroll_y) / (ROW_H + ROW_GAP));
             if (idx >= 0 && idx < g_entry_count) {
