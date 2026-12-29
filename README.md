@@ -1,5 +1,7 @@
 # BloodRead
 
+[![BloodPkg](https://bloodpkg.org/badge/vinny/bloodread.svg)](https://bloodpkg.org/pkg/vinny/bloodread/)
+
 [![Blood Tests](https://github.com/vinny/bloodread/actions/workflows/blood-tests.yml/badge.svg)](https://github.com/vinny/bloodread/actions/workflows/blood-tests.yml)
 [![Release APK](https://github.com/vinny/bloodread/actions/workflows/release-apk.yml/badge.svg)](https://github.com/vinny/bloodread/actions/workflows/release-apk.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
