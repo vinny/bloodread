@@ -5,6 +5,21 @@ All notable changes to BloodRead will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-29
+
+### Changed
+- Replaced the manual Java `Canvas`/`Path` icon sprite atlas (`buildIconAtlas()` in `BloodReadActivity.java`) with pure Blood rasterization powered by vendored **`blood-iconify` `v0.2.0`** and **`blood_iconify_ui`** (`pkg/svg`).
+- Embedded a minimal subset `IconifyJSON` bundle (12 Lucide icons, ISC license) in `android_app/src/main.blood`, rasterizing the `768×64` RGBA8 sprite atlas once on startup into Vulkan while keeping live GPU `ImageInst.tint` theming across `Light`, `Dark`, and `OLED`.
+- Bumped app version to `0.3.0` (`versionCode` `3`).
+- Updated `README.md` to list `blood-iconify` `v0.2.0` + `blood_iconify_ui`.
+
+### Removed
+- Removed 164 lines of Java vector-path icon drawing (`buildIconAtlas()`) from `BloodReadActivity.java`.
+
+### Fixed
+- Tightened header and folder-bar icon hit-boxes in `bloodread_bridge.c` (`40×40dp` centered around each `24×24dp` icon with zero overlap) so tapping near the `Folders` icon no longer triggers the `Theme` switch.
+- Replaced `lucide:settings` with the authentic gear path (no longer looks like `sun`) and added a dedicated `lucide:list` icon (slot `11`) for EPUB chapters/TOC in the `Reader` header.
+
 ## [0.2.0] - 2026-12-28
 
 ### Changed

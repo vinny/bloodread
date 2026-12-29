@@ -6,7 +6,7 @@
 [![Listed on blood.so](.github/badges/blood-so.svg)](https://blood.so/project/vinny--bloodread/?utm_source=github&utm_medium=badge)
 [![BloodPkg](https://bloodpkg.org/badge/vinny/bloodread.svg)](https://bloodpkg.org/pkg/vinny/bloodread/)
 
-Lightweight Android reader for manga, comics (`CBZ/ZIP` + `ComicInfo.xml`), PDFs, and EPUBs built with [Blood](https://github.com/anomalyco/blood) and [blood-android-fs](https://github.com/vinny/blood-android-fs).
+Lightweight Android reader for manga, comics (`CBZ/ZIP` + `ComicInfo.xml`), PDFs, and EPUBs built with [Blood](https://github.com/anomalyco/blood), [blood-android-fs](https://github.com/vinny/blood-android-fs), and [blood-iconify](https://github.com/vinny/blood-iconify).
 
 ## Download
 
@@ -43,6 +43,7 @@ Grab the latest signed `arm64-v8a` APK from the [Releases page](https://github.c
 
 - **Blood `v0.0.26`** (pre-alpha; no backwards compatibility guarantee before `1.0`)
 - **[blood-android-fs](https://github.com/vinny/blood-android-fs) `v0.2.0`** (vendored under `deps/blood-android-fs`)
+- **[blood-iconify](https://github.com/vinny/blood-iconify) `v0.2.0`** + `blood_iconify_ui` (vendored under `deps/blood-iconify`, rasterizes the 12 UI icons on-device in pure Blood via `pkg/svg`)
 - **For Android builds:** Android NDK (`arm64-v8a`) and SDK build-tools
 
 ## Checks and tests
