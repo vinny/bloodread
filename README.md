@@ -3,7 +3,8 @@
 [![Blood Tests](https://github.com/vinny/bloodread/actions/workflows/blood-tests.yml/badge.svg)](https://github.com/vinny/bloodread/actions/workflows/blood-tests.yml)
 [![Release APK](https://github.com/vinny/bloodread/actions/workflows/release-apk.yml/badge.svg)](https://github.com/vinny/bloodread/actions/workflows/release-apk.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Listed on blood.so](https://blood.so/badges/vinny--bloodread.svg)](https://blood.so/project/vinny--bloodread/?utm_source=github&utm_medium=badge)
+[![Listed on blood.so](.github/badges/blood-so.svg)](https://blood.so/project/vinny--bloodread/?utm_source=github&utm_medium=badge)
+[![BloodPkg](https://bloodpkg.org/badge/vinny/bloodread.svg)](https://bloodpkg.org/pkg/vinny/bloodread/)
 
 Lightweight Android reader for manga, comics (`CBZ/ZIP` + `ComicInfo.xml`), PDFs, and EPUBs built with [Blood](https://github.com/anomalyco/blood) and [blood-android-fs](https://github.com/vinny/blood-android-fs).
 
