@@ -5,6 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Listed on blood.so](.github/badges/blood-so.svg)](https://blood.so/project/vinny--bloodread/?utm_source=github&utm_medium=badge)
 [![BloodPkg](https://bloodpkg.org/badge/vinny/bloodread.svg)](https://bloodpkg.org/pkg/vinny/bloodread/)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/vinny1)
 
 Lightweight Android reader for manga, comics (`CBZ/ZIP` + `ComicInfo.xml`), PDFs, and EPUBs built with [Blood](https://github.com/anomalyco/blood), [blood-android-fs](https://github.com/vinny/blood-android-fs), and [blood-iconify](https://github.com/vinny/blood-iconify).
 
