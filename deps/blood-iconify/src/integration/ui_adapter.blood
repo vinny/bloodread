@@ -1,0 +1,32 @@
+namespace blood_iconify
+
+/// Renderer-agnostic specification for embedding an Iconify icon in UI frameworks
+/// (Blood UI, Android, desktop, or web adapters) without coupling core to a UI package.
+@derive(Eq, Show)
+pub struct IconComponentSpec {
+    pub id: str
+    pub width: i64
+    pub height: i64
+    pub color: str
+    pub title: str
+    pub svg: str
+}
+
+/// Resolves an icon and returns a ready-to-render IconComponentSpec.
+pub fn icon_spec(mut store: Iconify, id: str, opts: RenderOptions) -> IconComponentSpec fails { IconError } {
+    let resolved = store.get(id)?
+    let color = resolve_color(opts.color)?
+    let svg = render_svg(resolved.clone(), opts.clone())?
+
+    let out_w = if opts.width > 0 { opts.width } else { resolved.width }
+    let out_h = if opts.height > 0 { opts.height } else { resolved.height }
+
+    IconComponentSpec {
+        id: "${resolved.prefix}:${resolved.name}",
+        width: out_w,
+        height: out_h,
+        color,
+        title: opts.title.clone(),
+        svg,
+    }
+}

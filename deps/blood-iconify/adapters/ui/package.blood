@@ -1,0 +1,18 @@
+/// Optional Blood SVG/UI adapter package for blood_iconify.
+/// Uses Blood's pure `svg` package to parse and rasterize Iconify icons on the CPU
+/// without adding dependencies to the core `blood_iconify` package.
+Package {
+    name: "blood_iconify_ui"
+    version: "0.2.0"
+    caps: []
+    deps: [
+        Dep {
+            name: "blood_iconify"
+            source: .Path { path: "../.." }
+        },
+        Dep {
+            name: "svg"
+            source: .Blood
+        },
+    ]
+}

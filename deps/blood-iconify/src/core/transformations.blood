@@ -1,0 +1,57 @@
+namespace blood_iconify
+
+/// Normalizes an Iconify rotation value (in 90-degree steps) into 0..=3.
+pub fn normalize_rotate(rotate: i64) -> i64 {
+    let rem = rotate % 4
+    if rem < 0 { rem + 4 } else { rem }
+}
+
+/// Converts a rotation step count (0..=3) to degrees (0, 90, 180, 270).
+pub fn rotate_degrees(rotate: i64) -> i64 {
+    normalize_rotate(rotate) * 90
+}
+
+/// Returns true when the transform produces no rotation or flip.
+pub fn Transform.is_identity(t: Transform) -> bool {
+    normalize_rotate(t.rotate) == 0 && !t.h_flip && !t.v_flip
+}
+
+/// Combines a parent transform with a child override transform.
+/// Matches Iconify's rules: flips toggle, rotations add modulo 4.
+pub fn compose_transform(parent: Transform, child: Transform) -> Transform {
+    let h_flip = parent.h_flip != child.h_flip
+    let v_flip = parent.v_flip != child.v_flip
+    let rotate = normalize_rotate(parent.rotate + child.rotate)
+    Transform { rotate, h_flip, v_flip }
+}
+
+/// Builds an SVG `transform` attribute value around the icon's viewBox center.
+/// Returns an empty string when the transform is the identity.
+pub fn build_svg_transform(t: Transform, left: i64, top: i64, width: i64, height: i64) -> str {
+    let norm = Transform {
+        rotate: normalize_rotate(t.rotate),
+        h_flip: t.h_flip,
+        v_flip: t.v_flip,
+    }
+    if norm.is_identity() {
+        return ""
+    }
+
+    let parts: Vec<str> = []
+    if norm.h_flip {
+        let tx = (left * 2) + width
+        parts.push("translate(${tx} 0) scale(-1 1)")
+    }
+    if norm.v_flip {
+        let ty = (top * 2) + height
+        parts.push("translate(0 ${ty}) scale(1 -1)")
+    }
+    if norm.rotate != 0 {
+        let deg = norm.rotate * 90
+        let cx = left + (width / 2)
+        let cy = top + (height / 2)
+        parts.push("rotate(${deg} ${cx} ${cy})")
+    }
+
+    std.text.join(parts, " ")
+}

@@ -1,0 +1,140 @@
+namespace blood_iconify
+
+/// Error categories returned by Iconify parsing, resolution, loading, and rendering.
+@derive(Copy, Eq, Hash, Show)
+pub enum IconErrorKind {
+    InvalidJson
+    MissingPrefix
+    InvalidIconName
+    IconNotFound
+    CollectionNotFound
+    AliasCycle
+    AliasTargetNotFound
+    AliasDepthExceeded
+    InvalidColor
+    RemoteDisabled
+    RemoteFailed
+}
+
+/// Error value returned by fallible blood_iconify operations.
+@derive(Eq, Show)
+pub struct IconError {
+    pub kind: IconErrorKind
+    pub detail: str
+}
+
+/// Constructs an IconError with a category and message.
+pub fn IconError.new(kind: IconErrorKind, detail: str) -> IconError {
+    IconError { kind, detail: detail.clone() }
+}
+
+/// Parsed "prefix:name" icon reference.
+@derive(Eq, Show)
+pub struct IconRef {
+    pub prefix: str
+    pub name: str
+}
+
+/// Parses an identifier like "lucide:camera" into an IconRef.
+pub fn parse_icon_ref(id: str) -> IconRef fails { IconError } {
+    let trimmed = id.trim()
+    let sep = try {
+        trimmed.find(":")?
+    } catch {
+        _ => fail IconError.new(.InvalidIconName, "expected 'prefix:name' format")
+    }
+    let prefix = trimmed[0..sep].trim()
+    let name = trimmed[(sep + 1)..trimmed.len()].trim()
+    if prefix.is_empty() || name.is_empty() {
+        fail IconError.new(.InvalidIconName, "prefix and name must be non-empty")
+    }
+    if name.contains(":") {
+        fail IconError.new(.InvalidIconName, "icon name must not contain ':'")
+    }
+    IconRef {
+        prefix: prefix.clone(),
+        name: name.clone(),
+    }
+}
+
+/// Formats an IconRef back into "prefix:name".
+pub fn IconRef.to_id(r: IconRef) -> str {
+    "${r.prefix}:${r.name}"
+}
+
+/// Rotation and flip state following IconifyJSON semantics.
+/// `rotate` is stored normalized in 0..=3 (multiples of 90 degrees clockwise).
+@derive(Copy, Eq, Show)
+pub struct Transform {
+    pub rotate: i64
+    pub h_flip: bool
+    pub v_flip: bool
+}
+
+/// Returns the identity transform (no rotation, no flip).
+pub fn Transform.identity() -> Transform {
+    Transform { rotate: 0, h_flip: false, v_flip: false }
+}
+
+/// Raw icon entry as stored inside an IconifyJSON `icons` map.
+@derive(Eq, Show)
+pub struct IconData {
+    pub body: str
+    pub width: i64
+    pub height: i64
+    pub left: i64
+    pub top: i64
+    pub transform: Transform
+}
+
+/// Resolved icon after walking aliases and applying set defaults.
+@derive(Eq, Show)
+pub struct ResolvedIcon {
+    pub prefix: str
+    pub name: str
+    pub body: str
+    pub width: i64
+    pub height: i64
+    pub left: i64
+    pub top: i64
+    pub transform: Transform
+}
+
+/// Options controlling how an icon is rendered to SVG.
+@derive(Show)
+pub struct RenderOptions {
+    pub width: i64
+    pub height: i64
+    pub color: str
+    pub opacity: str
+    pub rotate: i64
+    pub h_flip: bool
+    pub v_flip: bool
+    pub class_name: str
+    pub id_attr: str
+    pub title: str
+}
+
+/// Returns default render options preserving original icon aspect ratio with currentColor.
+pub fn RenderOptions.default() -> RenderOptions {
+    RenderOptions {
+        width: 0,
+        height: 0,
+        color: "currentColor",
+        opacity: "",
+        rotate: 0,
+        h_flip: false,
+        v_flip: false,
+        class_name: "",
+        id_attr: "",
+        title: "",
+    }
+}
+
+/// Returns render options configured for a square pixel size.
+pub fn RenderOptions.sized(size: i64) -> RenderOptions {
+    let opts = RenderOptions.default()
+    opts.width = size
+    opts.height = size
+    opts
+}

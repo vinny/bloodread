@@ -1,0 +1,19 @@
+namespace blood_iconify
+
+/// Encodes a rendered SVG string as a UTF-8 `data:image/svg+xml` URI
+/// suitable for web `<img>` elements, CSS backgrounds, and SVG-capable hosts.
+pub fn svg_to_data_uri(svg: str) -> str {
+    let encoded = svg
+        .replace("%", "%25")
+        .replace("#", "%23")
+        .replace("<", "%3C")
+        .replace(">", "%3E")
+        .replace("\"", "'")
+    "data:image/svg+xml;charset=utf-8,${encoded}"
+}
+
+/// Renders an icon directly as a UTF-8 SVG data URI.
+pub fn Iconify.render_data_uri(mut store: Iconify, id: str, opts: RenderOptions) -> str fails { IconError } {
+    let svg = store.render(id, opts)?
+    svg_to_data_uri(svg)
+}

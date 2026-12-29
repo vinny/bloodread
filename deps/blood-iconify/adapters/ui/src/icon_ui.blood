@@ -1,0 +1,141 @@
+namespace blood_iconify_ui
+
+/// Error returned when resolving, validating, or rasterizing an Iconify icon.
+@derive(Eq, Show)
+pub struct UiIconError {
+    pub detail: str
+}
+
+/// Constructs a UiIconError from a message.
+pub fn UiIconError.new(detail: str) -> UiIconError {
+    UiIconError { detail: detail.clone() }
+}
+
+/// Rasterized RGBA8 icon ready to hand to Blood UI, Android, desktop, or Web canvases.
+@derive(Eq)
+pub struct RasterIcon {
+    pub id: str
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+/// In-memory cache of rasterized icons keyed by id and render options.
+pub struct UiIconCache {
+    pub entries: Map<str, RasterIcon>
+    pub hits: u64
+    pub misses: u64
+}
+
+/// Creates an empty raster icon cache.
+pub fn UiIconCache.new() -> UiIconCache {
+    UiIconCache {
+        entries: Map.new<str, RasterIcon>(),
+        hits: 0,
+        misses: 0,
+    }
+}
+
+/// Returns the number of cached raster icons.
+pub fn UiIconCache.len(cache: UiIconCache) -> u64 {
+    cache.entries.len()
+}
+
+/// Clears all cached bitmaps and resets hit/miss counters.
+pub fn UiIconCache.clear(mut cache: UiIconCache) {
+    cache.entries = Map.new<str, RasterIcon>()
+    cache.hits = 0
+    cache.misses = 0
+}
+
+/// Builds a stable cache key for an icon id and RenderOptions.
+pub fn icon_cache_key(id: str, opts: blood_iconify.RenderOptions) -> str {
+    let hf = if opts.h_flip { "1" } else { "0" }
+    let vf = if opts.v_flip { "1" } else { "0" }
+    let rot = blood_iconify.normalize_rotate(opts.rotate)
+    "${id}|${opts.width}x${opts.height}|${opts.color}|r${rot}|h${hf}|v${vf}|o${opts.opacity}"
+}
+
+/// Resolves an icon and rasterizes it on a transparent background using `pkg/svg`.
+pub fn render_icon_surface(
+    mut store: blood_iconify.Iconify,
+    id: str,
+    opts: blood_iconify.RenderOptions,
+) -> svg.Surface fails { UiIconError } {
+    let bg = svg.rgba_transparent()
+    render_icon_surface_bg(mut store, id, opts, bg)?
+}
+
+/// Resolves an icon and rasterizes it over `bg` using `pkg/svg`.
+pub fn render_icon_surface_bg(
+    mut store: blood_iconify.Iconify,
+    id: str,
+    opts: blood_iconify.RenderOptions,
+    bg: svg.Rgba8,
+) -> svg.Surface fails { UiIconError } {
+    let svg_text = try {
+        store.render(id, opts.clone())?
+    } catch {
+        err => fail UiIconError.new(err.detail)
+    }
+    let req_w: u64 = if opts.width > 0 { opts.width.to_u64() } else { 0 }
+    let req_h: u64 = if opts.height > 0 { opts.height.to_u64() } else { 0 }
+    let bytes = std.bytes.of_str(svg_text)
+    let surface = try {
+        svg.render_with_background(bytes.view_of(), req_w, req_h, bg)?
+    } catch {
+        err => fail UiIconError.new(svg.error_message(err))
+    }
+    surface
+}
+
+/// Resolves and rasterizes an icon using explicit RenderOptions, caching the RGBA8 bitmap.
+pub fn icon_with(
+    mut store: blood_iconify.Iconify,
+    mut cache: UiIconCache,
+    id: str,
+    opts: blood_iconify.RenderOptions,
+) -> RasterIcon fails { UiIconError } {
+    let key = icon_cache_key(id, opts.clone())
+    match cache.entries.lookup(key) {
+        .Some(cached) => {
+            cache.hits = cache.hits + 1
+            return cached
+        }
+        .None => {
+            cache.misses = cache.misses + 1
+        }
+    }
+
+    let surface = render_icon_surface(mut store, id, opts)?
+    let raster = RasterIcon {
+        id: id.clone(),
+        width: surface.width,
+        height: surface.height,
+        pixels: surface.pixels,
+    }
+    cache.entries.insert(key, raster.clone())
+    raster
+}
+
+/// Convenience helper: resolves and rasterizes an icon at its default size with currentColor.
+pub fn icon(
+    mut store: blood_iconify.Iconify,
+    mut cache: UiIconCache,
+    id: str,
+) -> RasterIcon fails { UiIconError } {
+    icon_with(mut store, mut cache, id, blood_iconify.RenderOptions.default())?
+}
+
+/// Convenience helper: resolves and rasterizes a square icon with the given pixel size and color.
+pub fn icon_sized(
+    mut store: blood_iconify.Iconify,
+    mut cache: UiIconCache,
+    id: str,
+    size: i64,
+    color: str,
+) -> RasterIcon fails { UiIconError } {
+    let opts = blood_iconify.RenderOptions.sized(size)
+    opts.color = color.clone()
+    icon_with(mut store, mut cache, id, opts)?
+}

@@ -1,0 +1,144 @@
+namespace blood_iconify
+
+@derive(std.Json)
+struct ExportAuthor {
+    name: str
+    url: str
+}
+
+@derive(std.Json)
+struct ExportLicense {
+    title: str
+    spdx: str
+    url: str
+}
+
+@derive(std.Json)
+struct ExportInfo {
+    name: str
+    total: i64
+    version: str
+    author: ExportAuthor
+    license: ExportLicense
+    category: str
+}
+
+@derive(std.Json)
+struct ExportIconData {
+    body: str
+    width: i64
+    height: i64
+    left: i64
+    top: i64
+    rotate: i64
+    hFlip: bool
+    vFlip: bool
+}
+
+@derive(std.Json)
+struct ExportIconifyJson {
+    prefix: str
+    width: i64
+    height: i64
+    left: i64
+    top: i64
+    icons: Map<str, ExportIconData>
+    info: ExportInfo
+}
+
+/// Builds a minimal IconSet containing only the requested icon or alias names.
+/// Each requested entry is resolved via `resolve_icon` so alias chains are flattened
+/// into standalone icons while preserving the collection's original `info` and license.
+pub fn extract_subset(source: IconSet, names: Vec<str>) -> IconSet fails { IconError } {
+    let subset = IconSet.new(source.prefix.clone())
+    subset.default_width = source.default_width
+    subset.default_height = source.default_height
+    subset.default_left = source.default_left
+    subset.default_top = source.default_top
+    subset.info = source.info.clone()
+
+    let i: u64 = 0
+    while i < names.len() {
+        let name = names[i].trim()
+        if !name.is_empty() {
+            let resolved = resolve_icon(source, name)?
+            subset.icons.insert(
+                name.clone(),
+                IconData {
+                    body: resolved.body,
+                    width: resolved.width,
+                    height: resolved.height,
+                    left: resolved.left,
+                    top: resolved.top,
+                    transform: resolved.transform,
+                },
+            )
+        }
+        i = i + 1
+    }
+
+    subset.info.total = subset.icons.len().to_i64()
+    subset
+}
+
+/// Encodes an IconSet into an IconifyJSON string for bundling or selective generation.
+pub fn export_icon_set_json(set: IconSet) -> str {
+    let out_icons: Map<str, ExportIconData> = Map.new<str, ExportIconData>()
+    set.icons.for_each(|k: str, v: IconData| {
+        out_icons.insert(
+            k.clone(),
+            ExportIconData {
+                body: v.body.clone(),
+                width: v.width,
+                height: v.height,
+                left: v.left,
+                top: v.top,
+                rotate: normalize_rotate(v.transform.rotate),
+                hFlip: v.transform.h_flip,
+                vFlip: v.transform.v_flip,
+            },
+        )
+    })
+
+    let payload = ExportIconifyJson {
+        prefix: set.prefix.clone(),
+        width: set.default_width,
+        height: set.default_height,
+        left: set.default_left,
+        top: set.default_top,
+        icons: out_icons,
+        info: ExportInfo {
+            name: set.info.name.clone(),
+            total: set.icons.len().to_i64(),
+            version: set.info.version.clone(),
+            author: ExportAuthor {
+                name: set.info.author.name.clone(),
+                url: set.info.author.url.clone(),
+            },
+            license: ExportLicense {
+                title: set.info.license.title.clone(),
+                spdx: set.info.license.spdx.clone(),
+                url: set.info.license.url.clone(),
+            },
+            category: set.info.category.clone(),
+        },
+    }
+
+    std.json.encode<ExportIconifyJson>(payload)
+}
+
+/// Builds a Markdown license attribution report for all loaded collections in a store.
+pub fn generate_license_report(store: Iconify) -> str {
+    let lines: Vec<str> = [
+        "| Prefix | Collection | Author | License |",
+        "| :--- | :--- | :--- | :--- |",
+    ]
+
+    store.sets.for_each(|_prefix: str, set: IconSet| {
+        let meta = collection_meta_from_set(set)
+        let author = if meta.author_name.is_empty() { "-" } else { meta.author_name.clone() }
+        lines.push("| `${meta.prefix}` | ${meta.name} | ${author} | ${meta.license_spdx} |")
+    })
+
+    std.text.join(lines, "\n")
+}

@@ -1,3 +1,9 @@
 Workspace {
-    members: [".", "deps/blood-android-fs", "android_app"]
+    members: [
+        ".",
+        "deps/blood-android-fs",
+        "deps/blood-iconify",
+        "deps/blood-iconify/adapters/ui",
+        "android_app",
+    ]
 }

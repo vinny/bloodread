@@ -1,0 +1,53 @@
+namespace blood_iconify
+
+/// In-memory cache for resolved icons keyed by "prefix:name".
+pub struct IconCache {
+    pub entries: Map<str, ResolvedIcon>
+    pub hits: u64
+    pub misses: u64
+}
+
+/// Creates an empty IconCache.
+pub fn IconCache.new() -> IconCache {
+    IconCache {
+        entries: Map.new<str, ResolvedIcon>(),
+        hits: 0,
+        misses: 0,
+    }
+}
+
+/// Looks up a cached icon by "prefix:name" and updates hit/miss counters.
+pub fn IconCache.get(mut cache: IconCache, id: str) -> Option<ResolvedIcon> {
+    match cache.entries.lookup(id) {
+        .Some(icon) => {
+            cache.hits = cache.hits + 1
+            .Some(icon)
+        }
+        .None => {
+            cache.misses = cache.misses + 1
+            .None
+        }
+    }
+}
+
+/// Inserts or updates a resolved icon in the cache.
+pub fn IconCache.put(mut cache: IconCache, id: str, icon: ResolvedIcon) {
+    cache.entries.insert(id.clone(), icon.clone())
+}
+
+/// Removes a single entry from the cache.
+pub fn IconCache.remove(mut cache: IconCache, id: str) -> bool {
+    cache.entries.remove(id).is_some()
+}
+
+/// Clears all entries and resets hit/miss counters.
+pub fn IconCache.clear(mut cache: IconCache) {
+    cache.entries = Map.new<str, ResolvedIcon>()
+    cache.hits = 0
+    cache.misses = 0
+}
+
+/// Returns the number of cached icons.
+pub fn IconCache.len(cache: IconCache) -> u64 {
+    cache.entries.len()
+}

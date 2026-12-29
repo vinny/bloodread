@@ -1,0 +1,96 @@
+namespace blood_iconify
+
+/// Author metadata preserved from an IconifyJSON `info.author` block.
+@derive(Eq, Show)
+pub struct IconAuthor {
+    pub name: str
+    pub url: str
+}
+
+/// License metadata preserved from an IconifyJSON `info.license` block.
+@derive(Eq, Show)
+pub struct IconLicense {
+    pub title: str
+    pub spdx: str
+    pub url: str
+}
+
+/// Collection-level metadata from an IconifyJSON `info` block.
+@derive(Eq, Show)
+pub struct IconSetInfo {
+    pub name: str
+    pub total: i64
+    pub version: str
+    pub author: IconAuthor
+    pub license: IconLicense
+    pub category: str
+}
+
+/// Returns an empty IconSetInfo when an IconifyJSON payload omits `info`.
+pub fn IconSetInfo.empty(fallback_name: str) -> IconSetInfo {
+    IconSetInfo {
+        name: fallback_name.clone(),
+        total: 0,
+        version: "",
+        author: IconAuthor { name: "", url: "" },
+        license: IconLicense { title: "", spdx: "", url: "" },
+        category: "",
+    }
+}
+
+/// Alias entry from an IconifyJSON `aliases` map.
+@derive(Eq, Show)
+pub struct IconAlias {
+    pub parent: str
+    pub width: i64
+    pub height: i64
+    pub left: i64
+    pub top: i64
+    pub transform: Transform
+}
+
+/// In-memory representation of an IconifyJSON icon set.
+pub struct IconSet {
+    pub prefix: str
+    pub default_width: i64
+    pub default_height: i64
+    pub default_left: i64
+    pub default_top: i64
+    pub icons: Map<str, IconData>
+    pub aliases: Map<str, IconAlias>
+    pub info: IconSetInfo
+}
+
+/// Creates an empty IconSet with standard Iconify defaults (24x24 viewBox).
+pub fn IconSet.new(prefix: str) -> IconSet {
+    IconSet {
+        prefix: prefix.clone(),
+        default_width: 24,
+        default_height: 24,
+        default_left: 0,
+        default_top: 0,
+        icons: Map.new<str, IconData>(),
+        aliases: Map.new<str, IconAlias>(),
+        info: IconSetInfo.empty(prefix),
+    }
+}
+
+/// Adds or replaces a concrete icon definition in the set.
+pub fn IconSet.add_icon(mut set: IconSet, name: str, data: IconData) {
+    set.icons.insert(name.clone(), data.clone())
+}
+
+/// Adds or replaces an alias definition in the set.
+pub fn IconSet.add_alias(mut set: IconSet, name: str, alias: IconAlias) {
+    set.aliases.insert(name.clone(), alias.clone())
+}
+
+/// Returns true if the set contains an icon or alias with the given name.
+pub fn IconSet.has(set: IconSet, name: str) -> bool {
+    set.icons.contains(name) || set.aliases.contains(name)
+}
+
+/// Returns the total number of concrete icons plus aliases in the set.
+pub fn IconSet.count(set: IconSet) -> u64 {
+    set.icons.len() + set.aliases.len()
+}

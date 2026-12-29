@@ -1,0 +1,110 @@
+namespace blood_iconify
+
+/// Local offline-first Iconify store with an integrated resolved-icon cache.
+pub struct Iconify {
+    pub sets: Map<str, IconSet>
+    pub cache: IconCache
+}
+
+/// Creates an empty Iconify registry.
+pub fn Iconify.new() -> Iconify {
+    Iconify {
+        sets: Map.new<str, IconSet>(),
+        cache: IconCache.new(),
+    }
+}
+
+/// Registers a parsed IconSet under its prefix and clears cached entries for that prefix.
+pub fn Iconify.register_set(mut store: Iconify, move set: IconSet) {
+    let prefix = set.prefix.clone()
+    let stale: Vec<str> = []
+    let keys = store.cache.entries.keys_view()
+    let i: u64 = 0
+    while i < keys.len() {
+        let key = keys[i].clone()
+        if key.starts_with("${prefix}:") {
+            stale.push(key)
+        }
+        i = i + 1
+    }
+    let j: u64 = 0
+    while j < stale.len() {
+        let _ = store.cache.remove(stale[j])
+        j = j + 1
+    }
+    store.sets.insert(prefix, move set)
+}
+
+/// Parses an IconifyJSON string and registers it in the store.
+pub fn Iconify.register_json(mut store: Iconify, json_text: str) -> str fails { IconError } {
+    let set = parse_icon_set_json(json_text)?
+    let prefix = set.prefix.clone()
+    store.register_set(move set)
+    prefix
+}
+
+/// Resolves an icon by "prefix:name" using the cache when available.
+pub fn Iconify.get(mut store: Iconify, id: str) -> ResolvedIcon fails { IconError } {
+    let ref_id = parse_icon_ref(id)?
+    let canonical = ref_id.to_id()
+
+    match store.cache.get(canonical) {
+        .Some(cached) => return cached
+        .None => ()
+    }
+
+    let set_view = match store.sets.get_view(ref_id.prefix) {
+        .Some(s) => s
+        .None => fail IconError.new(.CollectionNotFound, "collection '${ref_id.prefix}' is not loaded")
+    }
+
+    let resolved = resolve_icon(set_view, ref_id.name)?
+    store.cache.put(canonical, resolved.clone())
+    resolved
+}
+
+/// Resolves an icon by "prefix:name" and renders it to SVG with the given options.
+pub fn Iconify.render(mut store: Iconify, id: str, opts: RenderOptions) -> str fails { IconError } {
+    let icon = store.get(id)?
+    render_svg(icon, opts)?
+}
+
+/// Returns all registered collection prefixes.
+pub fn Iconify.prefixes(store: Iconify) -> Vec<str> {
+    let out: Vec<str> = []
+    let keys = store.sets.keys_view()
+    let i: u64 = 0
+    while i < keys.len() {
+        out.push(keys[i].clone())
+        i = i + 1
+    }
+    out
+}
+
+/// Searches loaded icon and alias names containing `query`, returning "prefix:name" ids.
+pub fn Iconify.search(store: Iconify, query: str) -> Vec<str> {
+    let q = query.trim()
+    let out: Vec<str> = []
+    store.sets.for_each(|prefix: str, set: IconSet| {
+        set.icons.for_each(|name: str, _data: IconData| {
+            if q.is_empty() || name.contains(q) {
+                out.push("${prefix}:${name}")
+            }
+        })
+        set.aliases.for_each(|name: str, _alias: IconAlias| {
+            if q.is_empty() || name.contains(q) {
+                out.push("${prefix}:${name}")
+            }
+        })
+    })
+    out
+}
+
+/// Returns collection metadata for a registered prefix, preserving license info.
+pub fn Iconify.collection_meta(store: Iconify, prefix: str) -> CollectionMeta fails { IconError } {
+    let set_view = match store.sets.get_view(prefix) {
+        .Some(s) => s
+        .None => fail IconError.new(.CollectionNotFound, "collection '${prefix}' is not loaded")
+    }
+    collection_meta_from_set(set_view)
+}

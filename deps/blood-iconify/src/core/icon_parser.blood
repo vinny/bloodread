@@ -1,0 +1,163 @@
+namespace blood_iconify
+
+@derive(std.Json)
+struct RawAuthor {
+    name: Option<str>
+    url: Option<str>
+}
+
+@derive(std.Json)
+struct RawLicense {
+    title: Option<str>
+    spdx: Option<str>
+    url: Option<str>
+}
+
+@derive(std.Json)
+struct RawInfo {
+    name: Option<str>
+    total: Option<i64>
+    version: Option<str>
+    author: Option<RawAuthor>
+    license: Option<RawLicense>
+    category: Option<str>
+}
+
+@derive(std.Json)
+struct RawIconData {
+    body: str
+    width: Option<i64>
+    height: Option<i64>
+    left: Option<i64>
+    top: Option<i64>
+    rotate: Option<i64>
+    hFlip: Option<bool>
+    vFlip: Option<bool>
+}
+
+@derive(std.Json)
+struct RawIconAlias {
+    parent: str
+    width: Option<i64>
+    height: Option<i64>
+    left: Option<i64>
+    top: Option<i64>
+    rotate: Option<i64>
+    hFlip: Option<bool>
+    vFlip: Option<bool>
+}
+
+@derive(std.Json)
+struct RawIconifyJson {
+    prefix: Option<str>
+    icons: Option<Map<str, RawIconData>>
+    aliases: Option<Map<str, RawIconAlias>>
+    width: Option<i64>
+    height: Option<i64>
+    left: Option<i64>
+    top: Option<i64>
+    info: Option<RawInfo>
+}
+
+/// Parses an IconifyJSON document into an IconSet.
+/// Fails with InvalidJson on malformed JSON or MissingPrefix when `prefix` is missing/empty.
+pub fn parse_icon_set_json(json_text: str) -> IconSet fails { IconError } {
+    let raw: RawIconifyJson = try {
+        std.json.decode<RawIconifyJson>(json_text)?
+    } catch {
+        err => fail IconError.new(.InvalidJson, err.format())
+    }
+
+    let prefix = match raw.prefix {
+        .Some(p) => p.trim()
+        .None => ""
+    }
+    if prefix.is_empty() {
+        fail IconError.new(.MissingPrefix, "IconifyJSON requires a non-empty 'prefix' field")
+    }
+
+    let set = IconSet.new(prefix.clone())
+    set.default_width = match raw.width {
+        .Some(w) => if w > 0 { w } else { 24 }
+        .None => 24
+    }
+    set.default_height = match raw.height {
+        .Some(h) => if h > 0 { h } else { 24 }
+        .None => 24
+    }
+    set.default_left = raw.left ?? 0
+    set.default_top = raw.top ?? 0
+
+    match raw.icons {
+        .Some(raw_icons) => {
+            raw_icons.for_each(|k: str, v: RawIconData| {
+                let data = IconData {
+                    body: v.body.clone(),
+                    width: v.width ?? set.default_width,
+                    height: v.height ?? set.default_height,
+                    left: v.left ?? set.default_left,
+                    top: v.top ?? set.default_top,
+                    transform: Transform {
+                        rotate: normalize_rotate(v.rotate ?? 0),
+                        h_flip: v.hFlip ?? false,
+                        v_flip: v.vFlip ?? false,
+                    },
+                }
+                set.icons.insert(k.clone(), data)
+            })
+        }
+        .None => ()
+    }
+
+    match raw.aliases {
+        .Some(raw_aliases) => {
+            raw_aliases.for_each(|k: str, v: RawIconAlias| {
+                let alias = IconAlias {
+                    parent: v.parent.clone(),
+                    width: v.width ?? 0,
+                    height: v.height ?? 0,
+                    left: v.left ?? 0,
+                    top: v.top ?? 0,
+                    transform: Transform {
+                        rotate: normalize_rotate(v.rotate ?? 0),
+                        h_flip: v.hFlip ?? false,
+                        v_flip: v.vFlip ?? false,
+                    },
+                }
+                set.aliases.insert(k.clone(), alias)
+            })
+        }
+        .None => ()
+    }
+
+    match raw.info {
+        .Some(raw_info) => {
+            let author = match raw_info.author {
+                .Some(a) => IconAuthor {
+                    name: a.name ?? "",
+                    url: a.url ?? "",
+                }
+                .None => IconAuthor { name: "", url: "" }
+            }
+            let license = match raw_info.license {
+                .Some(l) => IconLicense {
+                    title: l.title ?? "",
+                    spdx: l.spdx ?? "",
+                    url: l.url ?? "",
+                }
+                .None => IconLicense { title: "", spdx: "", url: "" }
+            }
+            set.info = IconSetInfo {
+                name: raw_info.name ?? prefix.clone(),
+                total: raw_info.total ?? 0,
+                version: raw_info.version ?? "",
+                author,
+                license,
+                category: raw_info.category ?? "",
+            }
+        }
+        .None => ()
+    }
+
+    set
+}

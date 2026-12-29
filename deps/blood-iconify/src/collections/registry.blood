@@ -1,0 +1,71 @@
+namespace blood_iconify
+
+/// Returns built-in catalog metadata for commonly used Iconify collections.
+/// Always verify exact license details against the upstream version you bundle.
+pub fn builtin_collections() -> Vec<CollectionMeta> {
+    [
+        CollectionMeta {
+            prefix: "lucide",
+            name: "Lucide",
+            license_spdx: "ISC",
+            license_url: "https://github.com/lucide-icons/lucide/blob/main/LICENSE",
+            author_name: "Lucide Contributors",
+            attribution_required: true,
+        },
+        CollectionMeta {
+            prefix: "tabler",
+            name: "Tabler Icons",
+            license_spdx: "MIT",
+            license_url: "https://github.com/tabler/tabler-icons/blob/main/LICENSE",
+            author_name: "Paweł Kuna",
+            attribution_required: true,
+        },
+        CollectionMeta {
+            prefix: "mdi",
+            name: "Material Design Icons",
+            license_spdx: "Apache-2.0",
+            license_url: "https://github.com/Templarian/MaterialDesign/blob/master/LICENSE",
+            author_name: "Pictogrammers",
+            attribution_required: true,
+        },
+        CollectionMeta {
+            prefix: "fluent",
+            name: "Fluent UI System Icons",
+            license_spdx: "MIT",
+            license_url: "https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE",
+            author_name: "Microsoft Corporation",
+            attribution_required: true,
+        },
+        CollectionMeta {
+            prefix: "ph",
+            name: "Phosphor",
+            license_spdx: "MIT",
+            license_url: "https://github.com/phosphor-icons/core/blob/main/LICENSE",
+            author_name: "Phosphor Icons",
+            attribution_required: true,
+        },
+        CollectionMeta {
+            prefix: "fa6-solid",
+            name: "Font Awesome Solid",
+            license_spdx: "CC-BY-4.0",
+            license_url: "https://creativecommons.org/licenses/by/4.0/",
+            author_name: "Font Awesome",
+            attribution_required: true,
+        },
+    ]
+}
+
+/// Looks up metadata for a collection prefix in the built-in catalog.
+pub fn find_collection_meta(prefix: str) -> Option<CollectionMeta> {
+    let target = prefix.trim()
+    let items = builtin_collections()
+    let i: u64 = 0
+    while i < items.len() {
+        let item = items[i].clone()
+        if item.prefix == target {
+            return .Some(item)
+        }
+        i = i + 1
+    }
+    .None
+}

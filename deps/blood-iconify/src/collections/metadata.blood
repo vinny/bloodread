@@ -1,0 +1,42 @@
+namespace blood_iconify
+
+/// Summary metadata for a known Iconify collection.
+@derive(Eq, Show)
+pub struct CollectionMeta {
+    pub prefix: str
+    pub name: str
+    pub license_spdx: str
+    pub license_url: str
+    pub author_name: str
+    pub attribution_required: bool
+}
+
+/// Builds a readable attribution string for a collection.
+pub fn CollectionMeta.attribution(meta: CollectionMeta) -> str {
+    if meta.author_name.is_empty() {
+        return "${meta.name} (${meta.license_spdx})"
+    }
+    "${meta.name} by ${meta.author_name} (${meta.license_spdx})"
+}
+
+/// Extracts a CollectionMeta from a parsed IconSet, preserving its license block.
+pub fn collection_meta_from_set(set: IconSet) -> CollectionMeta {
+    let spdx = if set.info.license.spdx.is_empty() {
+        "UNKNOWN"
+    } else {
+        set.info.license.spdx.clone()
+    }
+    let name = if set.info.name.is_empty() {
+        set.prefix.clone()
+    } else {
+        set.info.name.clone()
+    }
+    CollectionMeta {
+        prefix: set.prefix.clone(),
+        name,
+        license_spdx: spdx.clone(),
+        license_url: set.info.license.url.clone(),
+        author_name: set.info.author.name.clone(),
+        attribution_required: spdx != "CC0-1.0" && spdx != "UNKNOWN",
+    }
+}

@@ -1,0 +1,101 @@
+namespace blood_iconify
+
+/// Maximum alias indirection depth allowed before failing with AliasDepthExceeded.
+pub fn max_alias_depth() -> u64 {
+    32
+}
+
+/// Resolves an icon or alias chain inside an IconSet.
+/// Detects missing parents, direct or indirect cycles, and excessive chain depth.
+/// Composes transforms (rotation mod 4, flip toggles) from root icon down to the requested alias.
+pub fn resolve_icon(set: IconSet, name: str) -> ResolvedIcon fails { IconError } {
+    if name.trim().is_empty() {
+        fail IconError.new(.InvalidIconName, "icon name must be non-empty")
+    }
+
+    let seen: Set<str> = Set.new<str>()
+    let chain: Vec<IconAlias> = []
+    let current = name.clone()
+    let depth: u64 = 0
+
+    while true {
+        if set.icons.contains(current) {
+            let base = try {
+                set.icons.get(current)?
+            } catch {
+                _ => fail IconError.new(.IconNotFound, "icon '${current}' not found")
+            }
+
+            let width = if base.width > 0 { base.width } else { set.default_width }
+            let height = if base.height > 0 { base.height } else { set.default_height }
+            let left = base.left
+            let top = base.top
+            let transform = Transform {
+                rotate: normalize_rotate(base.transform.rotate),
+                h_flip: base.transform.h_flip,
+                v_flip: base.transform.v_flip,
+            }
+
+            // Apply alias overrides from root ancestor down to the requested alias.
+            let i = chain.len()
+            while i > 0 {
+                i = i - 1
+                let a = chain[i].clone()
+                if a.width > 0 {
+                    width = a.width
+                }
+                if a.height > 0 {
+                    height = a.height
+                }
+                if a.left != 0 {
+                    left = a.left
+                }
+                if a.top != 0 {
+                    top = a.top
+                }
+                transform = compose_transform(transform, a.transform)
+            }
+
+            return ResolvedIcon {
+                prefix: set.prefix.clone(),
+                name: name.clone(),
+                body: base.body.clone(),
+                width,
+                height,
+                left,
+                top,
+                transform,
+            }
+        }
+
+        if set.aliases.contains(current) {
+            if seen.contains(current) {
+                fail IconError.new(.AliasCycle, "alias cycle detected at '${current}'")
+            }
+            if depth >= max_alias_depth() {
+                fail IconError.new(.AliasDepthExceeded, "alias chain exceeded max depth for '${name}'")
+            }
+
+            let alias = try {
+                set.aliases.get(current)?
+            } catch {
+                _ => fail IconError.new(.AliasTargetNotFound, "alias '${current}' missing")
+            }
+            if alias.parent.trim().is_empty() {
+                fail IconError.new(.AliasTargetNotFound, "alias '${current}' has empty parent")
+            }
+
+            let _ = seen.insert(current.clone())
+            current = alias.parent.clone()
+            chain.push(alias.clone())
+            depth = depth + 1
+        } else {
+            if depth == 0 {
+                fail IconError.new(.IconNotFound, "icon '${name}' not found in '${set.prefix}'")
+            }
+            fail IconError.new(.AliasTargetNotFound, "alias target '${current}' not found in '${set.prefix}'")
+        }
+    }
+
+    fail IconError.new(.IconNotFound, "icon '${name}' could not be resolved")
+}

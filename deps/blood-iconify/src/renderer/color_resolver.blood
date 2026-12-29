@@ -1,0 +1,57 @@
+namespace blood_iconify
+
+fn is_hex_digit(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+}
+
+fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90)
+}
+
+/// Validates and normalizes an SVG color string.
+/// Accepts `currentColor`, `none`, `inherit`, hex colors (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`),
+/// and simple CSS color names containing only ASCII letters.
+pub fn resolve_color(raw: str) -> str fails { IconError } {
+    let c = raw.trim()
+    if c.is_empty() {
+        return "currentColor"
+    }
+    if c == "currentColor" || c == "currentcolor" {
+        return "currentColor"
+    }
+    if c == "none" || c == "inherit" {
+        return c.clone()
+    }
+
+    if c.starts_with("#") {
+        let len = c.len()
+        if len != 4 && len != 5 && len != 7 && len != 9 {
+            fail IconError.new(.InvalidColor, "invalid hex color length: '${c}'")
+        }
+        let i: u64 = 1
+        while i < len {
+            if !is_hex_digit(c.byte(i)) {
+                fail IconError.new(.InvalidColor, "invalid hex digit in color: '${c}'")
+            }
+            i = i + 1
+        }
+        return c.clone()
+    }
+
+    let i: u64 = 0
+    while i < c.len() {
+        if !is_ascii_alpha(c.byte(i)) {
+            fail IconError.new(.InvalidColor, "unsupported color value: '${c}'")
+        }
+        i = i + 1
+    }
+    c.clone()
+}
+
+/// Replaces `currentColor` occurrences inside an SVG body string when a concrete color is given.
+pub fn apply_color_to_body(body: str, color: str) -> str {
+    if color.is_empty() || color == "currentColor" {
+        return body.clone()
+    }
+    body.replace("currentColor", color)
+}

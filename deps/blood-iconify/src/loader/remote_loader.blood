@@ -1,0 +1,89 @@
+namespace blood_iconify
+
+/// Configuration for optional remote Iconify API loading.
+@derive(Eq, Show)
+pub struct RemoteConfig {
+    pub base_url: str
+    pub enabled: bool
+}
+
+/// Returns a safe offline-first default config (remote fetching disabled).
+pub fn RemoteConfig.offline() -> RemoteConfig {
+    RemoteConfig {
+        base_url: "https://api.iconify.design",
+        enabled: false,
+    }
+}
+
+/// Returns a config targeting the official Iconify API endpoint (or a custom mirror).
+pub fn RemoteConfig.enabled(base_url: str) -> RemoteConfig {
+    let url = if base_url.trim().is_empty() {
+        "https://api.iconify.design"
+    } else {
+        base_url.trim()
+    }
+    RemoteConfig {
+        base_url: url.clone(),
+        enabled: true,
+    }
+}
+
+/// Builds the Iconify JSON endpoint URL for a single icon inside a collection.
+pub fn build_remote_icon_url(config: RemoteConfig, prefix: str, name: str) -> str {
+    "${config.base_url}/${prefix}.json?icons=${name}"
+}
+
+/// Effect service abstracting optional remote IconifyJSON fetching.
+/// Hosts on Windows, macOS, Android, or Web can provide an HTTP implementation;
+/// tests and offline builds can provide IconifyRemote.Offline or IconifyRemote.Static.
+pub service IconifyRemote {
+    fn fetch_icon_json(prefix: str, name: str) -> str fails { IconError }
+}
+
+/// Offline layer that rejects any remote icon fetch.
+pub layer IconifyRemote.Offline(): IconifyRemote {
+    fn fetch_icon_json(_prefix: str, _name: str) -> str fails { IconError } {
+        fail IconError.new(.RemoteDisabled, "offline layer does not perform network requests")
+    }
+}
+
+/// Test/static layer that returns a fixed IconifyJSON payload.
+pub layer IconifyRemote.Static(move payload: str): IconifyRemote {
+    fn fetch_icon_json(_prefix: str, _name: str) -> str fails { IconError } {
+        payload.clone()
+    }
+}
+
+/// Resolves an icon from the local store first; if missing and remote loading is enabled,
+/// fetches its IconifyJSON via `IconifyRemote`, registers it locally, and caches the result.
+pub fn get_or_fetch(
+    mut store: Iconify,
+    config: RemoteConfig,
+    id: str,
+) -> ResolvedIcon needs { IconifyRemote } fails { IconError } {
+    let local_attempt: Option<ResolvedIcon> = try {
+        .Some(store.get(id)?)
+    } catch {
+        IconError { kind: .IconNotFound, detail: _ } => .None
+        IconError { kind: .CollectionNotFound, detail: _ } => .None
+        err => fail err
+    }
+
+    match local_attempt {
+        .Some(icon) => return icon
+        .None => ()
+    }
+
+    if !config.enabled {
+        fail IconError.new(.RemoteDisabled, "remote loading is disabled for '${id}'")
+    }
+
+    let ref_id = parse_icon_ref(id)?
+    let payload = IconifyRemote.fetch_icon_json(ref_id.prefix, ref_id.name)?
+    if payload.trim().is_empty() {
+        fail IconError.new(.RemoteFailed, "remote provider returned empty payload for '${id}'")
+    }
+
+    let _ = store.register_json(payload)?
+    store.get(id)?
+}

@@ -1,0 +1,109 @@
+namespace blood_iconify
+
+/// Escapes characters that are unsafe inside XML/SVG attribute values and text nodes.
+pub fn escape_xml(input: str) -> str {
+    input
+        .replace("&", "&amp;")
+        .replace("\"", "&quot;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+}
+
+fn compute_dimensions(src_w: i64, src_h: i64, req_w: i64, req_h: i64) -> (i64, i64) {
+    let base_w = if src_w > 0 { src_w } else { 24 }
+    let base_h = if src_h > 0 { src_h } else { 24 }
+
+    if req_w > 0 && req_h > 0 {
+        return (req_w, req_h)
+    }
+    if req_w > 0 {
+        let scaled_h = (req_w * base_h + (base_w / 2)) / base_w
+        return (req_w, if scaled_h > 0 { scaled_h } else { 1 })
+    }
+    if req_h > 0 {
+        let scaled_w = (req_h * base_w + (base_h / 2)) / base_h
+        return (if scaled_w > 0 { scaled_w } else { 1 }, req_h)
+    }
+    (base_w, base_h)
+}
+
+/// Renders a ResolvedIcon into a standalone SVG string.
+pub fn render_svg(icon: ResolvedIcon, opts: RenderOptions) -> str fails { IconError } {
+    let color = resolve_color(opts.color)?
+    let (out_w, out_h) = compute_dimensions(icon.width, icon.height, opts.width, opts.height)
+
+    let view_w = if icon.width > 0 { icon.width } else { 24 }
+    let view_h = if icon.height > 0 { icon.height } else { 24 }
+    let final_transform = compose_transform(
+        icon.transform,
+        Transform {
+            rotate: normalize_rotate(opts.rotate),
+            h_flip: opts.h_flip,
+            v_flip: opts.v_flip,
+        },
+    )
+    let transform_attr = build_svg_transform(final_transform, icon.left, icon.top, view_w, view_h)
+    let colored_body = apply_color_to_body(icon.body, color)
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"")
+    out.push_i64(icon.left)
+    out.push_str(" ")
+    out.push_i64(icon.top)
+    out.push_str(" ")
+    out.push_i64(view_w)
+    out.push_str(" ")
+    out.push_i64(view_h)
+    out.push_str("\" width=\"")
+    out.push_i64(out_w)
+    out.push_str("\" height=\"")
+    out.push_i64(out_h)
+    out.push_str("\"")
+
+    if !opts.id_attr.is_empty() {
+        out.push_str(" id=\"")
+        out.push_str(escape_xml(opts.id_attr))
+        out.push_str("\"")
+    }
+    if !opts.class_name.is_empty() {
+        out.push_str(" class=\"")
+        out.push_str(escape_xml(opts.class_name))
+        out.push_str("\"")
+    }
+    if !opts.opacity.is_empty() {
+        out.push_str(" opacity=\"")
+        out.push_str(escape_xml(opts.opacity))
+        out.push_str("\"")
+    }
+    if color != "currentColor" {
+        out.push_str(" style=\"color:")
+        out.push_str(escape_xml(color))
+        out.push_str("\"")
+    }
+
+    out.push_str(">")
+
+    if !opts.title.is_empty() {
+        out.push_str("<title>")
+        out.push_str(escape_xml(opts.title))
+        out.push_str("</title>")
+    }
+
+    if transform_attr.is_empty() {
+        out.push_str(colored_body)
+    } else {
+        out.push_str("<g transform=\"")
+        out.push_str(transform_attr)
+        out.push_str("\">")
+        out.push_str(colored_body)
+        out.push_str("</g>")
+    }
+
+    out.push_str("</svg>")
+
+    try {
+        out.to_str()?
+    } catch {
+        _ => fail IconError.new(.InvalidJson, "failed to encode SVG output as UTF-8")
+    }
+}
