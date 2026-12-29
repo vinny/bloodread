@@ -42,7 +42,7 @@ Grab the latest signed `arm64-v8a` APK from the [Releases page](https://github.c
 ## Requirements
 
 - **Blood `v0.0.26`** (pre-alpha; no backwards compatibility guarantee before `1.0`)
-- **`blood-android-fs` `v0.2.0`** checked out next to this repo (`../blood-android-fs`)
+- **[blood-android-fs](https://github.com/vinny/blood-android-fs) `v0.2.0`** (vendored under `deps/blood-android-fs`)
 - **For Android builds:** Android NDK (`arm64-v8a`) and SDK build-tools
 
 ## Checks and tests
