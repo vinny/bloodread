@@ -1,7 +1,7 @@
 /// Android BloodView entry package for BloodRead (arm64-v8a cdylib).
 Package {
     name: "bloodread_android"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "bloodread_android.main"
     caps: []
     deps: [
@@ -9,6 +9,14 @@ Package {
             name: "bloodread"
             source: .Path { path: ".." }
             allow_ffi: true
+        },
+        Dep {
+            name: "blood_iconify"
+            source: .Path { path: "../deps/blood-iconify" }
+        },
+        Dep {
+            name: "blood_iconify_ui"
+            source: .Path { path: "../deps/blood-iconify/adapters/ui" }
         },
         Dep {
             name: "ui"
@@ -25,6 +33,8 @@ Package {
             "bloodread_palette_accent",
             "bloodread_palette_text",
             "bloodread_touch_target_dp",
+            "bloodread_build_icon_atlas",
+            "bloodread_icon_atlas_put",
             "bloodread_bridge_anchor",
         ]
         common: Link {

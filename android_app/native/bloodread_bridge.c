@@ -48,6 +48,7 @@ extern uint32_t bloodread_palette_surface(int32_t mode_id);
 extern uint32_t bloodread_palette_accent(int32_t mode_id);
 extern uint32_t bloodread_palette_text(int32_t mode_id);
 extern float bloodread_touch_target_dp(void);
+extern uint32_t bloodread_build_icon_atlas(void);
 
 typedef struct FolderEntry {
     bool is_dir;
@@ -91,7 +92,6 @@ static jmethodID g_cover_w_mid = NULL;
 static jmethodID g_cover_h_mid = NULL;
 static jmethodID g_search_mid = NULL;
 static jmethodID g_fullscreen_mid = NULL;
-static jmethodID g_icon_atlas_mid = NULL;
 static jmethodID g_brand_logo_mid = NULL;
 static jmethodID g_repaginate_mid = NULL;
 static jmethodID g_page_count_mid = NULL;
@@ -305,7 +305,6 @@ static void cache_activity_methods(void) {
     g_cover_h_mid = (*env)->GetMethodID(env, cls, "getLastCoverHeight", "()I");
     g_search_mid = (*env)->GetMethodID(env, cls, "openSearchDialog", "(Ljava/lang/String;)V");
     g_fullscreen_mid = (*env)->GetMethodID(env, cls, "setImmersiveFullscreen", "(Z)V");
-    g_icon_atlas_mid = (*env)->GetMethodID(env, cls, "buildIconAtlas", "()[B");
     g_brand_logo_mid = (*env)->GetMethodID(env, cls, "buildBrandLogo", "()[B");
     g_repaginate_mid = (*env)->GetMethodID(env, cls, "repaginateEpub", "(II)I");
     g_page_count_mid = (*env)->GetMethodID(env, cls, "getActivePageCount", "()I");
@@ -410,31 +409,35 @@ static void adjust_epub_font(int32_t delta) {
     if (attached) (*g_vm)->DetachCurrentThread(g_vm);
 }
 
+static uint8_t *g_atlas_buf = NULL;
+
+void bloodread_icon_atlas_put(uint32_t px_idx, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (!g_atlas_buf || px_idx >= (768u * 64u)) return;
+    size_t off = (size_t)px_idx * 4u;
+    g_atlas_buf[off + 0] = r;
+    g_atlas_buf[off + 1] = g;
+    g_atlas_buf[off + 2] = b;
+    g_atlas_buf[off + 3] = a;
+}
+
 static void ensure_icon_atlas(uint64_t handle) {
     ensure_brand_logo(handle);
-    if (g_icon_atlas_id != 0u || !g_activity || !g_icon_atlas_mid) return;
-    bool attached = false;
-    JNIEnv *env = get_jni_env(&attached);
-    if (!env) return;
-    jbyteArray jbytes = (jbyteArray)(*env)->CallObjectMethod(env, g_activity, g_icon_atlas_mid);
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        jbytes = NULL;
+    if (g_icon_atlas_id != 0u) return;
+    const size_t atlas_len = (size_t)768u * 64u * 4u;
+    uint8_t *buf = (uint8_t *)calloc(1u, atlas_len);
+    if (!buf) return;
+    g_atlas_buf = buf;
+    uint32_t rendered = bloodread_build_icon_atlas();
+    g_atlas_buf = NULL;
+    uint64_t id = 0u;
+    if (rendered > 0u) {
+        id = blood_ui_image(handle, 0u, buf, (uint64_t)atlas_len, 768u, 64u);
+        if (id > 0u) g_icon_atlas_id = (uint32_t)id;
     }
-    if (jbytes != NULL) {
-        jsize len = (*env)->GetArrayLength(env, jbytes);
-        if (len == 704 * 64 * 4) {
-            jbyte *ptr = (*env)->GetByteArrayElements(env, jbytes, NULL);
-            if (ptr != NULL) {
-                uint64_t id = blood_ui_image(
-                    handle, 0u, (const uint8_t *)ptr, (uint64_t)len, 704u, 64u);
-                (*env)->ReleaseByteArrayElements(env, jbytes, ptr, JNI_ABORT);
-                if (id > 0u) g_icon_atlas_id = (uint32_t)id;
-            }
-        }
-        (*env)->DeleteLocalRef(env, jbytes);
-    }
-    if (attached) (*g_vm)->DetachCurrentThread(g_vm);
+    __android_log_print(
+        ANDROID_LOG_INFO, "BloodRead",
+        "iconify atlas rendered=%u/12 id=%u", rendered, g_icon_atlas_id);
+    free(buf);
 }
 
 static ImageInst make_logo(float x, float y, float size, uint32_t rgb) {
@@ -452,8 +455,8 @@ static ImageInst make_logo(float x, float y, float size, uint32_t rgb) {
 static ImageInst make_icon(int32_t icon_idx, float x, float y, float size, uint32_t rgb) {
     ImageInst m;
     memset(&m, 0, sizeof(m));
-    float u0 = (float)icon_idx / 11.0f;
-    float u1 = (float)(icon_idx + 1) / 11.0f;
+    float u0 = (float)icon_idx / 12.0f;
+    float u1 = (float)(icon_idx + 1) / 12.0f;
     m.rect = (blood_f32x4){ x, y, size, size };
     m.clip = (blood_f32x4){ 0.0f, 0.0f, g_width_dp, g_height_dp };
     m.uv = (blood_f32x4){ u0, 0.0f, u1, 1.0f };
@@ -1202,7 +1205,7 @@ static void render_reader_frame(uint64_t handle) {
             bool is_pdf = (strcmp(g_book_fmt, "PDF") == 0);
             images[mn++] = make_icon(0, pad, 44.0f, 24.0f, fg);       /* arrow-left */
             if (is_epub) {
-                images[mn++] = make_icon(7, w - pad - 66.0f, 44.0f, 24.0f, fg); /* chapters */
+                images[mn++] = make_icon(11, w - pad - 66.0f, 44.0f, 24.0f, fg); /* chapters list */
             } else if (is_pdf) {
                 images[mn++] = make_icon(6, w - pad - 66.0f, 44.0f, 24.0f, fg); /* search PDF */
             }
@@ -2073,27 +2076,35 @@ uint32_t blood_android_event(
         }
 
         if (y <= HEADER_H) {
-            if (x >= g_width_dp - 64.0f) {
-                g_theme_mode = (g_theme_mode + 1) % 3;
-                save_pref_int("theme_mode", g_theme_mode);
-                g_dirty = true;
-                return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
-            }
-            if (g_has_tree && x >= g_width_dp - 116.0f) {
-                g_in_library = !g_in_library;
-                g_scroll_y = 0.0f;
-                release_all_covers(handle);
-                refresh_current_folder();
-                g_dirty = true;
-                return BLOOD_ANDROID_REQ_WANTS_FRAME;
-            }
-            if (g_has_tree && !g_in_library && g_crumb_count > 1 && x <= 140.0f) {
-                g_crumb_count--;
-                g_status_toast[0] = '\0';
-                release_all_covers(handle);
-                refresh_current_folder();
-                g_dirty = true;
-                return BLOOD_ANDROID_REQ_WANTS_FRAME;
+            float pad = 16.0f;
+            float icon_y0 = 40.0f;
+            float icon_y1 = 80.0f;
+            if (y >= icon_y0 && y <= icon_y1) {
+                /* Theme icon drawn at [w - pad - 24, w - pad], y [48, 72] */
+                if (x >= g_width_dp - pad - 32.0f && x <= g_width_dp - pad + 8.0f) {
+                    g_theme_mode = (g_theme_mode + 1) % 3;
+                    save_pref_int("theme_mode", g_theme_mode);
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME | BLOOD_ANDROID_REQ_SNAPSHOT;
+                }
+                /* Folders/Library icon drawn at [w - pad - 68, w - pad - 44], y [48, 72] */
+                if (g_has_tree && x >= g_width_dp - pad - 76.0f && x <= g_width_dp - pad - 36.0f) {
+                    g_in_library = !g_in_library;
+                    g_scroll_y = 0.0f;
+                    release_all_covers(handle);
+                    refresh_current_folder();
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                }
+                /* Back arrow drawn at [pad, pad + 24], y [48, 72] */
+                if (g_has_tree && !g_in_library && g_crumb_count > 1 && x >= pad - 8.0f && x <= pad + 32.0f) {
+                    g_crumb_count--;
+                    g_status_toast[0] = '\0';
+                    release_all_covers(handle);
+                    refresh_current_folder();
+                    g_dirty = true;
+                    return BLOOD_ANDROID_REQ_WANTS_FRAME;
+                }
             }
             return 0u;
         }
@@ -2110,12 +2121,15 @@ uint32_t blood_android_event(
 
         float list_top = HEADER_H + 12.0f;
         if (!g_in_library) {
-            if (y >= HEADER_H && y <= HEADER_H + CRUMB_H + 6.0f) {
-                if (x >= g_width_dp - 52.0f) {
+            if (y >= HEADER_H + 2.0f && y <= HEADER_H + CRUMB_H + 2.0f) {
+                float pad = 16.0f;
+                /* Change-folder icon drawn at [w - pad - 22, w - pad - 2], y [HEADER_H + 8, HEADER_H + 28] */
+                if (x >= g_width_dp - pad - 28.0f && x <= g_width_dp - pad + 6.0f) {
                     launch_folder_picker();
                     return 0u;
                 }
-                if (x >= g_width_dp - 96.0f) {
+                /* Sync icon drawn at [w - pad - 58, w - pad - 38], y [HEADER_H + 8, HEADER_H + 28] */
+                if (x >= g_width_dp - pad - 64.0f && x <= g_width_dp - pad - 30.0f) {
                     release_all_covers(handle);
                     refresh_current_folder();
                     snprintf(g_status_toast, sizeof(g_status_toast), "Folder synced (%d items)", g_entry_count);
