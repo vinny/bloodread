@@ -42,7 +42,7 @@ Grab the latest signed `arm64-v8a` APK from the [Releases page](https://github.c
 
 ## Requirements
 
-- **Blood `v0.0.27`** (pre-alpha; no backwards compatibility guarantee before `1.0`)
+- **Blood `v0.0.28`** (pre-alpha; no backwards compatibility guarantee before `1.0`)
 - **[blood-android-fs](https://github.com/vinny/blood-android-fs) `v0.2.0`** (vendored under `deps/blood-android-fs`)
 - **[blood-iconify](https://github.com/vinny/blood-iconify) `v0.2.0`** + `blood_iconify_ui` (vendored under `deps/blood-iconify`, rasterizes the 12 UI icons on-device in pure Blood via `pkg/svg`)
 - **For Android builds:** Android NDK (`arm64-v8a`) and SDK build-tools
