@@ -1,0 +1,53 @@
+namespace bloodread
+
+test "epub_book parses encoded EPUB metadata and spine chapters" {
+    let md = epub.Metadata {
+        identifier: "urn:uuid:11111111-2222-3333-4444-555555555555",
+        title: "BloodRead Sample",
+        language: "en",
+        creators: ["Vinny"],
+        publisher: "BloodRead",
+        date: "2026-12-31",
+        description: "Test EPUB built with epub.encode",
+    }
+    let ch1 = epub.Chapter.Input {
+        title: "Chapter One",
+        xhtml: std.bytes.of_str(
+            "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Ignored Head</title><style>p{color:red}</style></head><body><h1>Chapter One</h1><p>Hello &amp; welcome to <b>BloodRead</b>.</p><p>Second paragraph &mdash; crisp &amp; clean.</p></body></html>"
+        ).view_of(),
+    }
+    let ch2 = epub.Chapter.Input {
+        title: "Chapter Two",
+        xhtml: std.bytes.of_str(
+            "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><h2>Second Part</h2><p>Line A<br/>Line B &#65;</p></body></html>"
+        ).view_of(),
+    }
+    let inputs: Vec<epub.Chapter.Input> = [ch1, ch2]
+    let bytes = epub.encode(md, inputs.view_of())?
+    let book = EpubBook.open_bytes(bytes.view_of())?
+
+    assert book.meta.title == "BloodRead Sample"
+    assert book.meta.author == "Vinny"
+    assert book.meta.language == "en"
+    assert book.meta.chapter_count == 2u32
+    assert book.chapters.len() == 2
+
+    assert book.chapters[0].title == "Chapter One"
+    assert book.chapters[0].plain_text.contains("Hello & welcome to BloodRead.")
+    assert !book.chapters[0].plain_text.contains("Ignored Head")
+    assert !book.chapters[0].plain_text.contains("color:red")
+
+    assert book.chapters[1].title == "Second Part"
+    assert book.chapters[1].plain_text.contains("Line A\nLine B A")
+}
+
+test "epub_book rejects non-EPUB bytes" {
+    let bad = std.bytes.of_str("not an epub archive")
+    let failed = try {
+        let _ = EpubBook.open_bytes(bad.view_of())?
+        false
+    } catch {
+        _ => true
+    }
+    assert failed
+}

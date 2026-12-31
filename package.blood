@@ -1,7 +1,7 @@
 /// BloodRead: lightweight native Android reader for manga, comics, PDFs, and EPUBs.
 Package {
     name: "bloodread"
-    version: "0.3.3"
+    version: "0.4.0"
     caps: []
     deps: [
         Dep {
@@ -13,6 +13,7 @@ Package {
         Dep { name: "xml", source: .Blood },
         Dep { name: "image", source: .Blood },
         Dep { name: "pdf", source: .Blood },
+        Dep { name: "epub", source: .Blood },
         Dep {
             name: "ui"
             source: .Blood

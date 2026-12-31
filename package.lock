@@ -17,6 +17,16 @@ Lock {
       path: "pkg/color"
     }
     LockedDep {
+      name: "epub"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.29"
+      commit: "e81cbcb1b714fe58b5f7105029795fb684385674"
+      hash: "blake3:739be8f9a0364922ada167d1ccd1f58e4dabb44928e9a6a6d3585f77e0d74c5c"
+      path: "pkg/epub"
+      deps: ["xml", "zip"]
+    }
+    LockedDep {
       name: "gpu"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

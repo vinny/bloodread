@@ -1,0 +1,529 @@
+namespace bloodread
+
+/// Maximum EPUB archive size parsed in RAM via pure-Blood `pkg/epub` (32 MiB).
+/// Larger EPUBs fall back to the streaming Android `ZipFile` path.
+pub const EPUB_MAX_ARCHIVE_BYTES: u64 = 33_554_432
+
+/// Maximum combined uncompressed spine size allowed in RAM (64 MiB).
+pub const EPUB_MAX_SPINE_BYTES: u64 = 67_108_864
+
+/// Summary metadata extracted from an EPUB using Blood's pure-Blood `pkg/epub` reader.
+@derive(Eq, Show)
+pub struct EpubMeta {
+    pub title: str
+    pub author: str
+    pub language: str
+    pub chapter_count: u32
+    pub cover_path: Option<str>
+}
+
+/// Plain-text chapter extracted from an EPUB spine item.
+@derive(Eq, Show)
+pub struct EpubChapter {
+    pub title: str
+    pub plain_text: str
+}
+
+/// Parsed EPUB container backed by Blood's pure-Blood `pkg/epub`.
+pub struct EpubBook {
+    pub meta: EpubMeta
+    pub chapters: Vec<EpubChapter>
+    pub cover_bytes: Option<Vec<u8>>
+}
+
+fn epub_options() -> epub.Options {
+    epub.Options {
+        max_entries: zip.DEFAULT_MAX_ENTRIES,
+        max_archive_bytes: EPUB_MAX_ARCHIVE_BYTES,
+        max_entry_bytes: EPUB_MAX_ARCHIVE_BYTES,
+        max_inflated_bytes: EPUB_MAX_SPINE_BYTES,
+        max_inflate_bytes: EPUB_MAX_SPINE_BYTES,
+        max_manifest_items: 16_384,
+        max_spine_items: 16_384,
+        max_spine_bytes: EPUB_MAX_SPINE_BYTES,
+        max_metadata_bytes: 1_048_576,
+        max_manifest_path_bytes: 4_194_304,
+    }
+}
+
+fn ascii_lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch >= 65u8 && ch <= 90u8 {
+            out.push_byte(ch + 32u8)
+        } else {
+            out.push_byte(ch)
+        }
+    }
+    try {
+        out.to_str()?
+    } catch {
+        _ => s.clone()
+    }
+}
+
+fn is_ws(ch: u8) -> bool {
+    ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
+}
+
+fn is_image_media(media_type: str, path: str) -> bool {
+    let mt = ascii_lower_str(media_type)
+    if mt.starts_with("image/") {
+        return true
+    }
+    let low = ascii_lower_str(path)
+    low.ends_with(".jpg")
+        || low.ends_with(".jpeg")
+        || low.ends_with(".png")
+        || low.ends_with(".webp")
+}
+
+fn find_cover_path(items: [epub.ManifestItem]) -> Option<str> {
+    let fallback: Option<str> = .None
+    for item in items {
+        let props = ascii_lower_str(item.properties)
+        if props.contains("cover-image") && is_image_media(item.media_type, item.path) {
+            return .Some(item.path.clone())
+        }
+        if fallback is .None && is_image_media(item.media_type, item.path) {
+            let id_low = ascii_lower_str(item.id)
+            let href_low = ascii_lower_str(item.href)
+            if id_low.contains("cover") || href_low.contains("cover") {
+                fallback = .Some(item.path.clone())
+            }
+        }
+    }
+    fallback
+}
+
+fn decode_codepoint_utf8(mut out: std.bytes.Bytes, cp: u64) {
+    if cp == 0 || cp > 0x10FFFF {
+        return
+    }
+    if cp < 0x80 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800 {
+        out.push_byte((0xC0 | (cp >> 6)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    } else if cp < 0x10000 {
+        out.push_byte((0xE0 | (cp >> 12)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    } else {
+        out.push_byte((0xF0 | (cp >> 18)).to_u8())
+        out.push_byte((0x80 | ((cp >> 12) & 0x3F)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3F)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3F)).to_u8())
+    }
+}
+
+fn decode_hex_digit(ch: u8) -> Option<u64> {
+    if ch >= 48u8 && ch <= 57u8 {
+        return .Some((ch - 48u8).to_u64())
+    }
+    if ch >= 65u8 && ch <= 70u8 {
+        return .Some((ch - 55u8).to_u64())
+    }
+    if ch >= 97u8 && ch <= 102u8 {
+        return .Some((ch - 87u8).to_u64())
+    }
+    .None
+}
+
+fn push_utf8_str(mut out: std.bytes.Bytes, s: str) {
+    for i in 0..s.len() {
+        out.push_byte(s.byte(i))
+    }
+}
+
+fn push_entity(mut out: std.bytes.Bytes, raw: str) {
+    if raw == "amp" {
+        out.push_byte(38u8)
+    } else if raw == "lt" {
+        out.push_byte(60u8)
+    } else if raw == "gt" {
+        out.push_byte(62u8)
+    } else if raw == "quot" {
+        out.push_byte(34u8)
+    } else if raw == "apos" {
+        out.push_byte(39u8)
+    } else if raw == "nbsp" {
+        out.push_byte(32u8)
+    } else if raw == "mdash" {
+        decode_codepoint_utf8(mut out, 0x2014)
+    } else if raw == "ndash" {
+        decode_codepoint_utf8(mut out, 0x2013)
+    } else if raw == "hellip" {
+        decode_codepoint_utf8(mut out, 0x2026)
+    } else if raw == "lsquo" {
+        decode_codepoint_utf8(mut out, 0x2018)
+    } else if raw == "rsquo" {
+        decode_codepoint_utf8(mut out, 0x2019)
+    } else if raw == "ldquo" {
+        decode_codepoint_utf8(mut out, 0x201C)
+    } else if raw == "rdquo" {
+        decode_codepoint_utf8(mut out, 0x201D)
+    } else if raw.starts_with("#x") || raw.starts_with("#X") {
+        let val: u64 = 0
+        let ok = raw.len() > 2
+        for i in 2..raw.len() {
+            match decode_hex_digit(raw.byte(i)) {
+                .Some(d) => {
+                    val = val * 16 + d
+                }
+                .None => {
+                    ok = false
+                }
+            }
+        }
+        if ok {
+            decode_codepoint_utf8(mut out, val)
+        }
+    } else if raw.starts_with("#") && raw.len() > 1 {
+        let val: u64 = 0
+        let ok = true
+        for i in 1..raw.len() {
+            let ch = raw.byte(i)
+            if ch >= 48u8 && ch <= 57u8 {
+                val = val * 10 + (ch - 48u8).to_u64()
+            } else {
+                ok = false
+            }
+        }
+        if ok {
+            decode_codepoint_utf8(mut out, val)
+        }
+    } else {
+        out.push_byte(38u8)
+        push_utf8_str(mut out, raw)
+        out.push_byte(59u8)
+    }
+}
+
+fn is_block_tag(name: str) -> bool {
+    name == "p"
+        || name == "div"
+        || name == "br"
+        || name == "hr"
+        || name == "li"
+        || name == "tr"
+        || name == "blockquote"
+        || name == "h1"
+        || name == "h2"
+        || name == "h3"
+        || name == "h4"
+        || name == "h5"
+        || name == "h6"
+        || name == "section"
+        || name == "article"
+        || name == "header"
+        || name == "footer"
+}
+
+fn is_skip_tag(name: str) -> bool {
+    name == "script" || name == "style" || name == "head"
+}
+
+fn extract_tag_name(s: str, start: u64, end: u64) -> (bool, str) {
+    let i = start
+    let is_close = false
+    if i < end && s.byte(i) == 47u8 {
+        is_close = true
+        i = i + 1
+    }
+    while i < end && is_ws(s.byte(i)) {
+        i = i + 1
+    }
+    let name_buf = std.bytes.Bytes.with_capacity(16)
+    while i < end {
+        let ch = s.byte(i)
+        if is_ws(ch) || ch == 47u8 || ch == 62u8 {
+            break
+        }
+        if ch >= 65u8 && ch <= 90u8 {
+            name_buf.push_byte(ch + 32u8)
+        } else {
+            name_buf.push_byte(ch)
+        }
+        i = i + 1
+    }
+    let name = try {
+        name_buf.to_str()?
+    } catch {
+        _ => ""
+    }
+    (is_close, name)
+}
+
+fn append_newline(mut out: std.bytes.Bytes, double_nl: bool) {
+    let n = out.len()
+    if n == 0 {
+        return
+    }
+    let last = out.byte(n - 1)
+    if last == 10u8 {
+        if double_nl && (n < 2 || out.byte(n - 2) != 10u8) {
+            out.push_byte(10u8)
+        }
+        return
+    }
+    out.push_byte(10u8)
+    if double_nl {
+        out.push_byte(10u8)
+    }
+}
+
+/// Converts chapter XHTML/HTML UTF-8 bytes into clean plain text while preserving
+/// paragraph/heading line breaks and decoding common HTML entities.
+pub fn epub_xhtml_to_text(raw: [u8]) -> str {
+    let src = try {
+        std.text.from_utf8_slice(raw)?
+    } catch {
+        _ => return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    let skip_depth: u64 = 0
+    let pending_space = false
+    let i: u64 = 0
+    let n = src.len()
+
+    while i < n {
+        let ch = src.byte(i)
+        if ch == 60u8 {
+            // Comment <!-- ... -->
+            if i + 3 < n && src.byte(i + 1) == 33u8 && src.byte(i + 2) == 45u8 && src.byte(i + 3) == 45u8 {
+                let j = i + 4
+                while j + 2 < n {
+                    if src.byte(j) == 45u8 && src.byte(j + 1) == 45u8 && src.byte(j + 2) == 62u8 {
+                        j = j + 3
+                        break
+                    }
+                    j = j + 1
+                }
+                i = if j <= n { j } else { n }
+                continue
+            }
+            let gt = i + 1
+            while gt < n && src.byte(gt) != 62u8 {
+                gt = gt + 1
+            }
+            if gt >= n {
+                break
+            }
+            let (is_close, tag_name) = extract_tag_name(src, i + 1, gt)
+            if is_skip_tag(tag_name) {
+                if is_close {
+                    if skip_depth > 0 {
+                        skip_depth = skip_depth - 1
+                    }
+                } else {
+                    skip_depth = skip_depth + 1
+                }
+            } else if skip_depth == 0 && is_block_tag(tag_name) {
+                let is_para = tag_name == "p" || tag_name == "h1" || tag_name == "h2" || tag_name == "h3" || tag_name == "blockquote"
+                append_newline(mut out, is_para && is_close)
+                pending_space = false
+            }
+            i = gt + 1
+            continue
+        }
+
+        if skip_depth > 0 {
+            i = i + 1
+            continue
+        }
+
+        if ch == 38u8 {
+            let semi = i + 1
+            while semi < n && semi - i <= 12 && src.byte(semi) != 59u8 && !is_ws(src.byte(semi)) {
+                semi = semi + 1
+            }
+            if semi < n && src.byte(semi) == 59u8 && semi > i + 1 {
+                if pending_space && out.len() > 0 && out.byte(out.len() - 1) != 10u8 {
+                    out.push_byte(32u8)
+                }
+                pending_space = false
+                let ent_buf = std.bytes.Bytes.with_capacity(semi - i)
+                for k in (i + 1)..semi {
+                    ent_buf.push_byte(src.byte(k))
+                }
+                let ent = try {
+                    ent_buf.to_str()?
+                } catch {
+                    _ => ""
+                }
+                push_entity(mut out, ent)
+                i = semi + 1
+                continue
+            }
+        }
+
+        if is_ws(ch) {
+            pending_space = true
+            i = i + 1
+            continue
+        }
+
+        if pending_space && out.len() > 0 && out.byte(out.len() - 1) != 10u8 {
+            out.push_byte(32u8)
+        }
+        pending_space = false
+        out.push_byte(ch)
+        i = i + 1
+    }
+
+    let text = try {
+        out.to_str()?
+    } catch {
+        _ => ""
+    }
+    text.trim()
+}
+
+/// Extracts a human-readable chapter title from XHTML (`<h1>`, `<h2>`, `<title>`),
+/// falling back to the first non-empty line or `Chapter N`.
+pub fn extract_epub_chapter_title(raw: [u8], plain_text: str, fallback_num: u32) -> str {
+    let src = try {
+        std.text.from_utf8_slice(raw)?
+    } catch {
+        _ => ""
+    }
+    let targets: Vec<str> = ["h1", "h2", "title"]
+    for want in targets {
+        let i: u64 = 0
+        let n = src.len()
+        while i < n {
+            if src.byte(i) == 60u8 {
+                let gt = i + 1
+                while gt < n && src.byte(gt) != 62u8 {
+                    gt = gt + 1
+                }
+                if gt >= n {
+                    break
+                }
+                let (is_close, name) = extract_tag_name(src, i + 1, gt)
+                if !is_close && name == want {
+                    let body_start = gt + 1
+                    let j = body_start
+                    while j < n {
+                        if src.byte(j) == 60u8 {
+                            let gt2 = j + 1
+                            while gt2 < n && src.byte(gt2) != 62u8 {
+                                gt2 = gt2 + 1
+                            }
+                            if gt2 >= n {
+                                break
+                            }
+                            let (ic2, n2) = extract_tag_name(src, j + 1, gt2)
+                            if ic2 && n2 == want {
+                                let inner = std.bytes.Bytes.with_capacity(j - body_start)
+                                for k in body_start..j {
+                                    inner.push_byte(src.byte(k))
+                                }
+                                let cleaned = epub_xhtml_to_text(inner.view_of())
+                                if !cleaned.is_empty() {
+                                    return cleaned
+                                }
+                                break
+                            }
+                            j = gt2 + 1
+                            continue
+                        }
+                        j = j + 1
+                    }
+                }
+                i = gt + 1
+                continue
+            }
+            i = i + 1
+        }
+    }
+
+    // Fallback: first non-empty line of plain_text (capped at 60 bytes).
+    if !plain_text.is_empty() {
+        let end: u64 = 0
+        while end < plain_text.len() && plain_text.byte(end) != 10u8 && end < 60 {
+            end = end + 1
+        }
+        if end > 0 {
+            let line_buf = std.bytes.Bytes.with_capacity(end)
+            for k in 0..end {
+                line_buf.push_byte(plain_text.byte(k))
+            }
+            let line = try {
+                line_buf.to_str()?
+            } catch {
+                _ => ""
+            }
+            let trimmed = line.trim()
+            if !trimmed.is_empty() {
+                return trimmed
+            }
+        }
+    }
+    "Chapter ${fallback_num}"
+}
+
+/// Opens an EPUB byte slice with Blood's pure-Blood `pkg/epub` reader, parses metadata,
+/// spine-ordered chapters, and extracts cover image bytes when present.
+pub fn EpubBook.open_bytes(data: [u8]) -> EpubBook fails { ReaderError } {
+    if data.len() > EPUB_MAX_ARCHIVE_BYTES {
+        fail .UnsupportedFormat
+    }
+    let opts = epub_options()
+    let book = epub.Book.open(data, opts) catch {
+        epub.Error.InvalidMimetype => fail .UnsupportedFormat
+        epub.Error.SpineTooLarge => fail .UnsupportedFormat
+        _ => fail .CorruptedFile
+    }
+
+    let md = book.metadata()
+    let title = if md.title.trim().is_empty() { "Untitled" } else { md.title.trim() }
+    let author = if md.creators.is_empty() { "" } else { md.creators[0].trim() }
+    let language = md.language.trim()
+    let cover_path = find_cover_path(book.manifest())
+
+    let chapters: Vec<EpubChapter> = []
+    let raw_chapters = book.chapters()
+    let chap_num: u32 = 0u32
+    for ch in raw_chapters {
+        let plain = epub_xhtml_to_text(ch.bytes.view_of())
+        if plain.is_empty() {
+            continue
+        }
+        chap_num = chap_num + 1u32
+        let ch_title = extract_epub_chapter_title(ch.bytes.view_of(), plain, chap_num)
+        chapters.push(EpubChapter {
+            title: ch_title,
+            plain_text: plain,
+        })
+    }
+
+    let cover_bytes: Option<Vec<u8>> = .None
+    if cover_path is .Some(cp) {
+        let found: Option<Vec<u8>> = try {
+            let b = book.read_resource(cp)?
+            if b.is_empty() {
+                .None
+            } else {
+                .Some(b)
+            }
+        } catch {
+            _ => .None
+        }
+        cover_bytes = found
+    }
+
+    EpubBook {
+        meta: EpubMeta {
+            title,
+            author,
+            language,
+            chapter_count: chapters.len().to_u32(),
+            cover_path,
+        },
+        chapters,
+        cover_bytes,
+    }
+}
