@@ -5,6 +5,21 @@ All notable changes to BloodRead will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-31
+
+### Added
+- Pure-Blood EPUB reader module (`src/reader/epub_book.blood`) built on Blood `v0.0.29`'s **`pkg/epub`** (`32 MiB` archive / `64 MiB` spine caps), extracting metadata (`title`, `author`, `language`), spine-ordered chapters with clean plain text and decoded HTML entities, chapter titles (`<h1>`/`<h2>`/`<title>`), and real cover image bytes.
+- Host unit tests (`tests/epub_book_test.blood`) generating valid EPUBs in memory via `epub.encode(...)`.
+- Real `2:3` EPUB cover thumbnail extraction on the `Library` grid via `nativeExtractEpubCover`.
+
+### Changed
+- Wired `nativeParseEpub` and `nativeExtractEpubCover` in `android_app/src/main.blood` and `android_app/native/bloodread_bridge.c` (zero `std.Unsafe`, registered with JNI `RegisterNatives`), keeping the `StaticLayout` line-height paginator and a minimal `ZipFile` streaming fallback for EPUBs larger than `32 MiB`.
+- Bumped app version to `0.4.0` (`versionCode` `7`) and updated `README.md`.
+
+### Verified
+- `blood check .` passed (`ok: check`) and `blood test tests/` passed **`17/17`**.
+- Signed `arm64-v8a` APK built (`1,217,396 B`, stripped `libbloodread.so`: `1,109,704 B`) and tested on `emulator-5554` (`976 ms` cold start, `RegisterNatives(epub) rc=0`, `epub opened via pkg/epub: title=Fundamental Accessibility Tests: Non-Visual Reading chapters=5 pages=32`, zero errors/crashes).
+
 ## [0.3.3] - 2026-12-31
 
 ### Changed

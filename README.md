@@ -29,7 +29,7 @@ Grab the latest signed `arm64-v8a` APK from the [Releases page](https://github.c
 | :--- | :--- | :--- |
 | `CBZ` / `ZIP` + `ComicInfo.xml` | Supported | `pkg/zip`, `pkg/xml`, `pkg/image` + Android `ZipFile`/`BitmapFactory` |
 | `PDF` | Supported | `pkg/pdf` (metadata/text) + Android `PdfRenderer` |
-| `EPUB` | Supported | `container.xml` / OPF spine + `StaticLayout` themed pagination |
+| `EPUB` | Supported | `pkg/epub` (metadata, spine, covers, XHTML text) + `StaticLayout` pagination (`ZipFile` fallback `> 32 MiB`) |
 
 ## Layout
 
