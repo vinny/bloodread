@@ -1,7 +1,7 @@
 /// Android BloodView entry package for BloodRead (arm64-v8a cdylib).
 Package {
     name: "bloodread_android"
-    version: "0.3.2"
+    version: "0.3.3"
     entry: "bloodread_android.main"
     caps: []
     deps: [
