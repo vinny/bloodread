@@ -49,6 +49,14 @@ extern uint32_t bloodread_palette_accent(int32_t mode_id);
 extern uint32_t bloodread_palette_text(int32_t mode_id);
 extern float bloodread_touch_target_dp(void);
 extern uint32_t bloodread_build_icon_atlas(void);
+extern int32_t bloodread_parse_epub(void);
+extern uint64_t bloodread_extract_epub_cover(void);
+
+JNIEXPORT jint JNICALL Java_com_vinny_bloodread_BloodReadActivity_nativeParseEpub(
+    JNIEnv *env, jclass clazz, jbyteArray data,
+    jobject out_titles, jobject out_texts, jobjectArray out_meta);
+JNIEXPORT jbyteArray JNICALL Java_com_vinny_bloodread_BloodReadActivity_nativeExtractEpubCover(
+    JNIEnv *env, jclass clazz, jbyteArray data);
 
 typedef struct FolderEntry {
     bool is_dir;
@@ -311,6 +319,20 @@ static void cache_activity_methods(void) {
     g_chapters_mid = (*env)->GetMethodID(env, cls, "openChapterPicker", "()V");
     g_pdf_pw_mid = (*env)->GetMethodID(env, cls, "openPdfPasswordDialog", "(Ljava/lang/String;Ljava/lang/String;)V");
     g_pdf_search_mid = (*env)->GetMethodID(env, cls, "openPdfSearchDialog", "(I)V");
+    static const JNINativeMethod epub_methods[] = {
+        {
+            "nativeParseEpub",
+            "([BLjava/util/List;Ljava/util/List;[Ljava/lang/String;)I",
+            (void *)Java_com_vinny_bloodread_BloodReadActivity_nativeParseEpub,
+        },
+        {
+            "nativeExtractEpubCover",
+            "([B)[B",
+            (void *)Java_com_vinny_bloodread_BloodReadActivity_nativeExtractEpubCover,
+        },
+    };
+    jint reg_rc = (*env)->RegisterNatives(env, cls, epub_methods, 2);
+    __android_log_print(ANDROID_LOG_INFO, "BloodRead", "RegisterNatives(epub) rc=%d", (int)reg_rc);
     (*env)->DeleteLocalRef(env, cls);
 
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
@@ -1651,6 +1673,189 @@ static void render_frame(uint64_t handle) {
 }
 
 void bloodread_bridge_anchor(void) {}
+
+/* --- Pure-Blood pkg/epub JNI bridge --- */
+
+typedef struct EpubDynBuf {
+    uint8_t *data;
+    size_t len;
+    size_t cap;
+} EpubDynBuf;
+
+static void epub_buf_free(EpubDynBuf *b) {
+    if (b->data) free(b->data);
+    b->data = NULL;
+    b->len = 0;
+    b->cap = 0;
+}
+
+static void epub_buf_push(EpubDynBuf *b, uint8_t v) {
+    if (b->len + 1 >= b->cap) {
+        size_t ncap = b->cap ? b->cap * 2 : 256;
+        uint8_t *nd = (uint8_t *)realloc(b->data, ncap);
+        if (!nd) return;
+        b->data = nd;
+        b->cap = ncap;
+    }
+    b->data[b->len++] = v;
+    b->data[b->len] = '\0';
+}
+
+static const uint8_t *g_epub_in = NULL;
+static size_t g_epub_in_len = 0;
+static EpubDynBuf g_epub_meta[3];
+static EpubDynBuf g_epub_cur_title;
+static EpubDynBuf g_epub_cur_text;
+static EpubDynBuf g_epub_cover_out;
+static JNIEnv *g_epub_env = NULL;
+static jobject g_epub_titles_list = NULL;
+static jobject g_epub_texts_list = NULL;
+static jmethodID g_epub_list_add_mid = NULL;
+
+uint64_t bloodread_epub_in_len(void) {
+    return (uint64_t)g_epub_in_len;
+}
+
+uint8_t bloodread_epub_in_byte(uint64_t idx) {
+    if (!g_epub_in || idx >= (uint64_t)g_epub_in_len) return 0u;
+    return g_epub_in[(size_t)idx];
+}
+
+void bloodread_epub_meta_put(uint32_t kind, uint8_t b) {
+    if (kind < 3u) epub_buf_push(&g_epub_meta[kind], b);
+}
+
+void bloodread_epub_ch_begin(uint32_t idx) {
+    (void)idx;
+    g_epub_cur_title.len = 0;
+    if (g_epub_cur_title.data) g_epub_cur_title.data[0] = '\0';
+    g_epub_cur_text.len = 0;
+    if (g_epub_cur_text.data) g_epub_cur_text.data[0] = '\0';
+}
+
+void bloodread_epub_ch_title_put(uint8_t b) {
+    epub_buf_push(&g_epub_cur_title, b);
+}
+
+void bloodread_epub_ch_text_put(uint8_t b) {
+    epub_buf_push(&g_epub_cur_text, b);
+}
+
+static jstring epub_bytes_to_jstring(JNIEnv *env, const EpubDynBuf *b) {
+    if (!b->data || b->len == 0) return (*env)->NewStringUTF(env, "");
+    /* Copy into Java String via UTF-8 byte[] constructor to handle all Unicode safely. */
+    jclass str_cls = (*env)->FindClass(env, "java/lang/String");
+    jmethodID ctor = (*env)->GetMethodID(env, str_cls, "<init>", "([BLjava/lang/String;)V");
+    jbyteArray arr = (*env)->NewByteArray(env, (jsize)b->len);
+    (*env)->SetByteArrayRegion(env, arr, 0, (jsize)b->len, (const jbyte *)b->data);
+    jstring cs = (*env)->NewStringUTF(env, "UTF-8");
+    jstring res = (jstring)(*env)->NewObject(env, str_cls, ctor, arr, cs);
+    (*env)->DeleteLocalRef(env, cs);
+    (*env)->DeleteLocalRef(env, arr);
+    (*env)->DeleteLocalRef(env, str_cls);
+    return res;
+}
+
+void bloodread_epub_ch_end(void) {
+    if (!g_epub_env || !g_epub_titles_list || !g_epub_texts_list || !g_epub_list_add_mid) return;
+    jstring jt = epub_bytes_to_jstring(g_epub_env, &g_epub_cur_title);
+    jstring jx = epub_bytes_to_jstring(g_epub_env, &g_epub_cur_text);
+    (*g_epub_env)->CallBooleanMethod(g_epub_env, g_epub_titles_list, g_epub_list_add_mid, jt);
+    (*g_epub_env)->CallBooleanMethod(g_epub_env, g_epub_texts_list, g_epub_list_add_mid, jx);
+    (*g_epub_env)->DeleteLocalRef(g_epub_env, jt);
+    (*g_epub_env)->DeleteLocalRef(g_epub_env, jx);
+}
+
+void bloodread_epub_cover_put(uint64_t idx, uint8_t b) {
+    if (idx == 0u) g_epub_cover_out.len = 0;
+    if (g_epub_cover_out.len < 8u * 1024u * 1024u) {
+        epub_buf_push(&g_epub_cover_out, b);
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_vinny_bloodread_BloodReadActivity_nativeParseEpub(
+    JNIEnv *env, jclass clazz, jbyteArray data,
+    jobject out_titles, jobject out_texts, jobjectArray out_meta
+) {
+    (void)clazz;
+    if (!data || !out_titles || !out_texts) return -1;
+    jsize len = (*env)->GetArrayLength(env, data);
+    if (len <= 0) return -1;
+    jbyte *ptr = (*env)->GetByteArrayElements(env, data, NULL);
+    if (!ptr) return -1;
+
+    jclass list_cls = (*env)->GetObjectClass(env, out_titles);
+    jmethodID add_mid = (*env)->GetMethodID(env, list_cls, "add", "(Ljava/lang/Object;)Z");
+    (*env)->DeleteLocalRef(env, list_cls);
+
+    g_epub_in = (const uint8_t *)ptr;
+    g_epub_in_len = (size_t)len;
+    g_epub_env = env;
+    g_epub_titles_list = out_titles;
+    g_epub_texts_list = out_texts;
+    g_epub_list_add_mid = add_mid;
+    for (int i = 0; i < 3; i++) {
+        g_epub_meta[i].len = 0;
+        if (g_epub_meta[i].data) g_epub_meta[i].data[0] = '\0';
+    }
+
+    int32_t count = bloodread_parse_epub();
+
+    if (count >= 0 && out_meta && (*env)->GetArrayLength(env, out_meta) >= 3) {
+        for (int i = 0; i < 3; i++) {
+            jstring s = epub_bytes_to_jstring(env, &g_epub_meta[i]);
+            (*env)->SetObjectArrayElement(env, out_meta, i, s);
+            (*env)->DeleteLocalRef(env, s);
+        }
+    }
+
+    g_epub_in = NULL;
+    g_epub_in_len = 0;
+    g_epub_env = NULL;
+    g_epub_titles_list = NULL;
+    g_epub_texts_list = NULL;
+    g_epub_list_add_mid = NULL;
+    epub_buf_free(&g_epub_cur_title);
+    epub_buf_free(&g_epub_cur_text);
+    for (int i = 0; i < 3; i++) epub_buf_free(&g_epub_meta[i]);
+
+    (*env)->ReleaseByteArrayElements(env, data, ptr, JNI_ABORT);
+    return (jint)count;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_vinny_bloodread_BloodReadActivity_nativeExtractEpubCover(
+    JNIEnv *env, jclass clazz, jbyteArray data
+) {
+    (void)clazz;
+    if (!data) return NULL;
+    jsize len = (*env)->GetArrayLength(env, data);
+    if (len <= 0) return NULL;
+    jbyte *ptr = (*env)->GetByteArrayElements(env, data, NULL);
+    if (!ptr) return NULL;
+
+    g_epub_in = (const uint8_t *)ptr;
+    g_epub_in_len = (size_t)len;
+    g_epub_cover_out.len = 0;
+
+    uint64_t cov_len = bloodread_extract_epub_cover();
+
+    g_epub_in = NULL;
+    g_epub_in_len = 0;
+    (*env)->ReleaseByteArrayElements(env, data, ptr, JNI_ABORT);
+
+    jbyteArray out = NULL;
+    if (cov_len > 0u && g_epub_cover_out.data && g_epub_cover_out.len > 0) {
+        out = (*env)->NewByteArray(env, (jsize)g_epub_cover_out.len);
+        if (out) {
+            (*env)->SetByteArrayRegion(
+                env, out, 0, (jsize)g_epub_cover_out.len, (const jbyte *)g_epub_cover_out.data);
+        }
+    }
+    epub_buf_free(&g_epub_cover_out);
+    return out;
+}
 
 __attribute__((visibility("default")))
 jint JNI_OnLoad(JavaVM *vm, void *reserved) {

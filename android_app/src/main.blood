@@ -4,6 +4,14 @@ namespace bloodread_android
 extern service BridgeAnchor {
     fn touch() = "bloodread_bridge_anchor"
     fn atlas_put(px_idx: u32, r: u8, g: u8, b: u8, a: u8) = "bloodread_icon_atlas_put"
+    fn epub_in_len() -> u64 = "bloodread_epub_in_len"
+    fn epub_in_byte(idx: u64) -> u8 = "bloodread_epub_in_byte"
+    fn epub_meta_put(kind: u32, b: u8) = "bloodread_epub_meta_put"
+    fn epub_ch_begin(idx: u32) = "bloodread_epub_ch_begin"
+    fn epub_ch_title_put(b: u8) = "bloodread_epub_ch_title_put"
+    fn epub_ch_text_put(b: u8) = "bloodread_epub_ch_text_put"
+    fn epub_ch_end() = "bloodread_epub_ch_end"
+    fn epub_cover_put(idx: u64, b: u8) = "bloodread_epub_cover_put"
 }
 
 const ATLAS_CELL: u64 = 64
@@ -132,6 +140,92 @@ pub fn build_icon_atlas() -> u32 needs { BridgeAnchor } {
     rendered
 }
 
+fn read_epub_input_bytes() -> Vec<u8> needs { BridgeAnchor } {
+    let n = BridgeAnchor.epub_in_len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        out.push_byte(BridgeAnchor.epub_in_byte(i))
+        i = i + 1
+    }
+    out.into_vec()
+}
+
+fn emit_meta_str(kind: u32, s: str) needs { BridgeAnchor } {
+    let i: u64 = 0
+    while i < s.len() {
+        BridgeAnchor.epub_meta_put(kind, s.byte(i))
+        i = i + 1
+    }
+}
+
+/// Parses an EPUB from the C input buffer using Blood's pure-Blood `pkg/epub` reader.
+/// Emits metadata, chapter titles, and plain text via `BridgeAnchor` callbacks.
+/// Returns chapter count (>= 0) on success, -1 on unsupported/too large, -2 on corrupt.
+@export("bloodread_parse_epub")
+pub fn parse_epub() -> i32 needs { BridgeAnchor } {
+    let data = read_epub_input_bytes()
+    if data.is_empty() {
+        return -1i32
+    }
+    let result: i32 = try {
+        let book = bloodread.EpubBook.open_bytes(data.view_of())?
+        emit_meta_str(0u32, book.meta.title)
+        emit_meta_str(1u32, book.meta.author)
+        emit_meta_str(2u32, book.meta.language)
+
+        let ci: u64 = 0
+        while ci < book.chapters.len() {
+            let ch = book.chapters[ci]
+            BridgeAnchor.epub_ch_begin(ci.to_u32())
+            let ti: u64 = 0
+            while ti < ch.title.len() {
+                BridgeAnchor.epub_ch_title_put(ch.title.byte(ti))
+                ti = ti + 1
+            }
+            let xi: u64 = 0
+            while xi < ch.plain_text.len() {
+                BridgeAnchor.epub_ch_text_put(ch.plain_text.byte(xi))
+                xi = xi + 1
+            }
+            BridgeAnchor.epub_ch_end()
+            ci = ci + 1
+        }
+        book.chapters.len().to_i32()
+    } catch {
+        bloodread.ReaderError.UnsupportedFormat => -1i32
+        _ => -2i32
+    }
+    result
+}
+
+/// Extracts EPUB cover image bytes using `pkg/epub` into the C cover sink.
+/// Returns cover byte length (0 if no cover or parse failed).
+@export("bloodread_extract_epub_cover")
+pub fn extract_epub_cover() -> u64 needs { BridgeAnchor } {
+    let data = read_epub_input_bytes()
+    if data.is_empty() {
+        return 0
+    }
+    let len: u64 = try {
+        let book = bloodread.EpubBook.open_bytes(data.view_of())?
+        match book.cover_bytes {
+            .Some(cb) => {
+                let i: u64 = 0
+                while i < cb.len() {
+                    BridgeAnchor.epub_cover_put(i, cb[i])
+                    i = i + 1
+                }
+                cb.len()
+            }
+            .None => 0
+        }
+    } catch {
+        _ => 0
+    }
+    len
+}
+
 /// Root anchor for `blood build bloodread_android.main --emit cdylib`.
 pub fn main() -> u8 {
     let _ = provide { BridgeAnchor } { palette_bg(0) }
@@ -140,5 +234,7 @@ pub fn main() -> u8 {
     let _ = palette_text(0)
     let _ = touch_target_dp()
     let _ = provide { BridgeAnchor } { build_icon_atlas() }
+    let _ = provide { BridgeAnchor } { parse_epub() }
+    let _ = provide { BridgeAnchor } { extract_epub_cover() }
     0u8
 }

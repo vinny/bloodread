@@ -90,9 +90,16 @@ public class BloodReadActivity extends Activity {
     private int activeMangaDir = -1; // -1=unspecified, 0=LTR, 1=RTL
     private int lastCoverW = 0;
     private int lastCoverH = 0;
+    private static final int EPUB_MAX_IN_MEMORY_BYTES = 32 * 1024 * 1024;
+    private static native int nativeParseEpub(
+        byte[] data, List<String> outTitles, List<String> outTexts, String[] outMeta);
+    private static native byte[] nativeExtractEpubCover(byte[] data);
+
     private List<String> epubPages = new ArrayList<>();
     private List<String> epubChapterTitles = new ArrayList<>();
     private List<Integer> epubChapterPages = new ArrayList<>();
+    private List<String> activeEpubRawTitles = new ArrayList<>();
+    private List<String> activeEpubRawTexts = new ArrayList<>();
     private int epubFontScale = 100; // 80..150
     private boolean activeIsEpub = false;
 
@@ -352,6 +359,38 @@ public class BloodReadActivity extends Activity {
             }
 
             if ("EPUB".equals(formatTag)) {
+                epubFontScale = Math.max(80, Math.min(150, loadPrefInt("epub_font_scale", 100)));
+                byte[] epubBytes = readBytesCapped(uri, EPUB_MAX_IN_MEMORY_BYTES);
+                if (epubBytes != null) {
+                    List<String> titles = new ArrayList<>();
+                    List<String> texts = new ArrayList<>();
+                    String[] meta = new String[3];
+                    int chCount = nativeParseEpub(epubBytes, titles, texts, meta);
+                    if (chCount > 0 && !texts.isEmpty()) {
+                        activeIsEpub = true;
+                        activeEpubRawTitles = titles;
+                        activeEpubRawTexts = texts;
+                        epubPages = paginateChapters(
+                            activeEpubRawTitles, activeEpubRawTexts, epubFontScale,
+                            epubChapterTitles, epubChapterPages);
+                        activePageCount = epubPages.size();
+                        readerActive = (activePageCount > 0);
+                        android.util.Log.i(
+                            "BloodRead",
+                            "epub opened via pkg/epub: title=" + (meta[0] != null ? meta[0] : "")
+                                + " chapters=" + chCount + " pages=" + activePageCount);
+                        return activePageCount > 0 ? activePageCount : -1;
+                    }
+                    android.util.Log.w(
+                        "BloodRead",
+                        "pkg/epub returned " + chCount + ", falling back to ZipFile");
+                } else {
+                    android.util.Log.i(
+                        "BloodRead",
+                        "EPUB exceeds 32 MiB cap, using ZipFile streaming fallback");
+                }
+
+                // Minimal ZipFile streaming fallback for EPUBs > 32 MiB (or quirky archives).
                 File tmp = File.createTempFile("bloodread_active_", ".epub", getCacheDir());
                 try (InputStream in = getContentResolver().openInputStream(uri);
                      FileOutputStream out = new FileOutputStream(tmp)) {
@@ -368,7 +407,6 @@ public class BloodReadActivity extends Activity {
                 tempZipFile = tmp;
                 activeZip = new ZipFile(tmp);
                 activeIsEpub = true;
-                epubFontScale = Math.max(80, Math.min(150, loadPrefInt("epub_font_scale", 100)));
                 epubPages = extractEpubPages(activeZip, epubFontScale, epubChapterTitles, epubChapterPages);
                 activePageCount = epubPages.size();
                 readerActive = (activePageCount > 0);
@@ -493,13 +531,20 @@ public class BloodReadActivity extends Activity {
     }
 
     public int repaginateEpub(int newScalePct, int currentPage) {
-        if (!activeIsEpub || activeZip == null) return activePageCount;
+        if (!activeIsEpub) return activePageCount;
+        if (activeEpubRawTexts.isEmpty() && activeZip == null) return activePageCount;
         int clamped = Math.max(80, Math.min(150, newScalePct));
         epubFontScale = clamped;
         savePrefInt("epub_font_scale", clamped);
         int oldTotal = Math.max(1, epubPages.size());
         float frac = (float) Math.max(0, currentPage) / (float) oldTotal;
-        epubPages = extractEpubPages(activeZip, epubFontScale, epubChapterTitles, epubChapterPages);
+        if (!activeEpubRawTexts.isEmpty()) {
+            epubPages = paginateChapters(
+                activeEpubRawTitles, activeEpubRawTexts, epubFontScale,
+                epubChapterTitles, epubChapterPages);
+        } else {
+            epubPages = extractEpubPages(activeZip, epubFontScale, epubChapterTitles, epubChapterPages);
+        }
         activePageCount = epubPages.size();
         int mapped = Math.round(frac * Math.max(0, activePageCount - 1));
         return Math.max(0, Math.min(Math.max(0, activePageCount - 1), mapped));
@@ -715,6 +760,38 @@ public class BloodReadActivity extends Activity {
                 } finally {
                     if (pdf != null) try { pdf.close(); } catch (Exception ignored) {}
                     try { pfd.close(); } catch (Exception ignored) {}
+                }
+            } else if ("EPUB".equals(formatTag)) {
+                byte[] epubBytes = readBytesCapped(uri, EPUB_MAX_IN_MEMORY_BYTES);
+                if (epubBytes != null) {
+                    byte[] coverBytes = nativeExtractEpubCover(epubBytes);
+                    if (coverBytes != null && coverBytes.length > 0) {
+                        BitmapFactory.Options bopts = new BitmapFactory.Options();
+                        bopts.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(coverBytes, 0, coverBytes.length, bopts);
+                        int sample = 1;
+                        while ((bopts.outWidth / sample) > maxW * 2 || (bopts.outHeight / sample) > maxH * 2) {
+                            sample *= 2;
+                        }
+                        BitmapFactory.Options dopts = new BitmapFactory.Options();
+                        dopts.inSampleSize = sample;
+                        dopts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                        Bitmap decoded = BitmapFactory.decodeByteArray(coverBytes, 0, coverBytes.length, dopts);
+                        if (decoded != null) {
+                            float scale = Math.min(
+                                (float) maxW / Math.max(1, decoded.getWidth()),
+                                (float) maxH / Math.max(1, decoded.getHeight())
+                            );
+                            if (scale < 1.0f) {
+                                int w = Math.max(1, Math.round(decoded.getWidth() * scale));
+                                int h = Math.max(1, Math.round(decoded.getHeight() * scale));
+                                bmp = Bitmap.createScaledBitmap(decoded, w, h, true);
+                                if (bmp != decoded) decoded.recycle();
+                            } else {
+                                bmp = decoded;
+                            }
+                        }
+                    }
                 }
             } else if ("CBZ".equals(formatTag)) {
                 try (InputStream rawIn = getContentResolver().openInputStream(uri);
@@ -967,6 +1044,8 @@ public class BloodReadActivity extends Activity {
         epubPages.clear();
         epubChapterTitles.clear();
         epubChapterPages.clear();
+        activeEpubRawTitles.clear();
+        activeEpubRawTexts.clear();
         zipPageNames.clear();
         if (activePdf != null) {
             try { activePdf.close(); } catch (Exception ignored) {}
@@ -984,6 +1063,81 @@ public class BloodReadActivity extends Activity {
             try { tempZipFile.delete(); } catch (Exception ignored) {}
             tempZipFile = null;
         }
+    }
+
+    /** Reads up to maxBytes from a SAF URI; returns null if the stream exceeds maxBytes. */
+    private byte[] readBytesCapped(Uri uri, int maxBytes) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) return null;
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Paginates Blood-parsed EPUB chapters using exact StaticLayout line heights. */
+    private static List<String> paginateChapters(
+        List<String> titles,
+        List<String> plainTexts,
+        int fontScalePct,
+        List<String> outChapterTitles,
+        List<Integer> outChapterPages
+    ) {
+        List<String> pages = new ArrayList<>();
+        outChapterTitles.clear();
+        outChapterPages.clear();
+        final int pageW = 900;
+        final int pageH = 1600;
+        final int padX = Math.round(pageW * 0.08f);
+        final int padY = Math.round(pageH * 0.07f);
+        final int contentW = pageW - padX * 2;
+        final int contentH = pageH - padY * 2;
+
+        TextPaint measurePaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        float baseSize = Math.max(24f, pageW * 0.044f);
+        measurePaint.setTextSize(baseSize * (fontScalePct / 100.0f));
+
+        for (int i = 0; i < plainTexts.size(); i++) {
+            String text = plainTexts.get(i);
+            if (text == null || text.isEmpty()) continue;
+            String chTitle = (i < titles.size() && titles.get(i) != null && !titles.get(i).isEmpty())
+                ? titles.get(i)
+                : ("Chapter " + (i + 1));
+            outChapterTitles.add(chTitle);
+            outChapterPages.add(pages.size());
+
+            StaticLayout layout = StaticLayout.Builder
+                .obtain(text, 0, text.length(), measurePaint, contentW)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(6f, 1.28f)
+                .build();
+
+            int lineCount = layout.getLineCount();
+            int firstLine = 0;
+            while (firstLine < lineCount) {
+                int pageTopY = layout.getLineTop(firstLine);
+                int lastLine = firstLine;
+                while (lastLine + 1 < lineCount
+                    && (layout.getLineBottom(lastLine + 1) - pageTopY) <= contentH) {
+                    lastLine++;
+                }
+                int startIdx = layout.getLineStart(firstLine);
+                int endIdx = layout.getLineEnd(lastLine);
+                String chunk = text.substring(startIdx, endIdx).trim();
+                if (!chunk.isEmpty()) pages.add(chunk);
+                firstLine = lastLine + 1;
+            }
+        }
+        return pages;
     }
 
     private static List<String> extractEpubPages(

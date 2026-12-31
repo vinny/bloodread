@@ -1,7 +1,7 @@
 /// Android BloodView entry package for BloodRead (arm64-v8a cdylib).
 Package {
     name: "bloodread_android"
-    version: "0.3.3"
+    version: "0.4.0"
     entry: "bloodread_android.main"
     caps: []
     deps: [
@@ -18,6 +18,7 @@ Package {
             name: "blood_iconify_ui"
             source: .Path { path: "../deps/blood-iconify/adapters/ui" }
         },
+        Dep { name: "epub", source: .Blood },
         Dep {
             name: "ui"
             source: .Blood
@@ -35,6 +36,16 @@ Package {
             "bloodread_touch_target_dp",
             "bloodread_build_icon_atlas",
             "bloodread_icon_atlas_put",
+            "bloodread_parse_epub",
+            "bloodread_extract_epub_cover",
+            "bloodread_epub_in_len",
+            "bloodread_epub_in_byte",
+            "bloodread_epub_meta_put",
+            "bloodread_epub_ch_begin",
+            "bloodread_epub_ch_title_put",
+            "bloodread_epub_ch_text_put",
+            "bloodread_epub_ch_end",
+            "bloodread_epub_cover_put",
             "bloodread_bridge_anchor",
         ]
         common: Link {
