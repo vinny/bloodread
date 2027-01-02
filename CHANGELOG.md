@@ -5,6 +5,14 @@ All notable changes to BloodRead will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2027-01-02
+
+### Changed
+- Upgraded toolchain and locked all 17 Blood dependencies to **Blood `v0.0.30`** (`package.lock`, GitHub Actions `Blood Tests` and `Release APK` workflows, and `README.md`).
+- Synced vendored **`blood-android-fs`** (`v0.2.0` → **`v0.2.4`**) and **`blood-iconify`** + **`blood_iconify_ui`** (`v0.2.0` → **`v0.2.4`**) for Blood `v0.0.30`.
+- Confirmed zero public `std/` or `pkg/` signature changes in Blood `v0.0.30` affect BloodRead.
+- Bumped app version to `0.4.1` (`versionCode` `8`).
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
