@@ -1,7 +1,7 @@
 /// Android runtime file permissions and SAF package for Blood.
 Package {
     name: "blood_android_fs"
-    version: "0.2.0"
+    version: "0.2.4"
     caps: []
     ffi: Ffi {
         symbols: [
